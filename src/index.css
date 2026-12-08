@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Studio styling polish for Cropper.js v1.7.0 */
+.cropper-view-box {
+  outline: 2px solid #f97316;
+  outline-color: rgba(249, 115, 22, 0.92);
+}
+
+.cropper-line {
+  background-color: #f97316;
+}
+
+.cropper-point {
+  background-color: #f97316;
+  width: 8px;
+  height: 8px;
+  opacity: 0.95;
+}
+
+.cropper-dashed {
+  border-color: rgba(255, 255, 255, 0.55);
+}
+
+.cropper-modal {
+  background-color: #09090b;
+  opacity: 0.58;
+}
