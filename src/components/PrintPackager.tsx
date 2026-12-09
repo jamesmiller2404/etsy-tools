@@ -583,7 +583,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
           {/* Output Format */}
           <div className="mt-4">
             <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              File Format (300 DPI Header Patched)
+              File Format (300 DPI)
             </span>
             <div className="mt-1.5 grid grid-cols-2 gap-2">
               <button
@@ -595,7 +595,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                     : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800'
                 }`}
               >
-                <div className="font-semibold">JPEG (JFIF 300 DPI)</div>
+                <div className="font-semibold">JPEG (300 DPI)</div>
                 <div className="mt-0.5 text-[10px] opacity-80">Best for Etsy 20 MB cap</div>
               </button>
               <button
@@ -607,7 +607,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                     : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800'
                 }`}
               >
-                <div className="font-semibold">PNG (pHYs 300 DPI)</div>
+                <div className="font-semibold">PNG (300 DPI)</div>
                 <div className="mt-0.5 text-[10px] opacity-80">Lossless (larger files)</div>
               </button>
             </div>
