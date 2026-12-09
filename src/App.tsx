@@ -55,19 +55,25 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
-  // Revoke object URL on unmount
+  const revokeArtworkUrls = (art: UploadedArtwork | null) => {
+    if (!art) return;
+    if (art.objectUrl) URL.revokeObjectURL(art.objectUrl);
+    if (art.previewUrl && art.previewUrl !== art.objectUrl) {
+      URL.revokeObjectURL(art.previewUrl);
+    }
+  };
+
+  // Revoke object URLs on unmount
   useEffect(() => {
     return () => {
-      if (artwork?.objectUrl) {
-        URL.revokeObjectURL(artwork.objectUrl);
-      }
+      revokeArtworkUrls(artwork);
     };
   }, [artwork]);
 
   const handleArtworkLoad = useCallback((next: UploadedArtwork) => {
     setArtwork((prev) => {
-      if (prev?.objectUrl && prev.objectUrl !== next.objectUrl) {
-        URL.revokeObjectURL(prev.objectUrl);
+      if (prev && prev.objectUrl !== next.objectUrl) {
+        revokeArtworkUrls(prev);
       }
       return next;
     });
@@ -84,9 +90,7 @@ export const App: React.FC = () => {
 
   const handleArtworkClear = useCallback(() => {
     setArtwork((prev) => {
-      if (prev?.objectUrl) {
-        URL.revokeObjectURL(prev.objectUrl);
-      }
+      revokeArtworkUrls(prev);
       return null;
     });
   }, []);

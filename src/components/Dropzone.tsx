@@ -34,6 +34,66 @@ function detectAlphaCandidate(mimeType: string, filename: string): boolean {
   );
 }
 
+const MAX_PREVIEW_EDGE = 1600;
+
+async function createPreviewProxy(
+  image: HTMLImageElement,
+  objectUrl: string,
+  hasAlphaChannel: boolean
+): Promise<{ previewUrl: string; previewImage: HTMLImageElement; previewScale: number }> {
+  const maxDim = Math.max(image.naturalWidth, image.naturalHeight);
+  if (maxDim <= MAX_PREVIEW_EDGE) {
+    return {
+      previewUrl: objectUrl,
+      previewImage: image,
+      previewScale: 1,
+    };
+  }
+
+  const previewScale = MAX_PREVIEW_EDGE / maxDim;
+  const previewW = Math.max(1, Math.round(image.naturalWidth * previewScale));
+  const previewH = Math.max(1, Math.round(image.naturalHeight * previewScale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = previewW;
+  canvas.height = previewH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { previewUrl: objectUrl, previewImage: image, previewScale: 1 };
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'medium';
+  ctx.drawImage(image, 0, 0, previewW, previewH);
+
+  const mime = hasAlphaChannel ? 'image/png' : 'image/jpeg';
+  const quality = hasAlphaChannel ? undefined : 0.88;
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), mime, quality)
+  );
+  if (!blob) {
+    return { previewUrl: objectUrl, previewImage: image, previewScale: 1 };
+  }
+
+  const previewUrl = URL.createObjectURL(blob);
+  try {
+    const previewImage = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Failed to load preview proxy'));
+      img.src = previewUrl;
+    });
+    return {
+      previewUrl,
+      previewImage,
+      previewScale: previewImage.naturalWidth / image.naturalWidth,
+    };
+  } catch {
+    URL.revokeObjectURL(previewUrl);
+    return { previewUrl: objectUrl, previewImage: image, previewScale: 1 };
+  }
+}
+
 async function decodeArtworkFile(file: File): Promise<UploadedArtwork> {
   if (!file.type.startsWith('image/')) {
     throw new Error('Please upload a valid image file (PNG, JPEG, or WebP).');
@@ -48,7 +108,11 @@ async function decodeArtworkFile(file: File): Promise<UploadedArtwork> {
       img.src = objectUrl;
     });
 
-    const detectedDpi = await readImageDpi(file);
+    const hasAlphaChannel = detectAlphaCandidate(file.type, file.name);
+    const [detectedDpi, proxy] = await Promise.all([
+      readImageDpi(file),
+      createPreviewProxy(image, objectUrl, hasAlphaChannel),
+    ]);
 
     return {
       file,
@@ -56,12 +120,15 @@ async function decodeArtworkFile(file: File): Promise<UploadedArtwork> {
       baseName: sanitizeBaseName(file.name),
       objectUrl,
       image,
+      previewUrl: proxy.previewUrl,
+      previewImage: proxy.previewImage,
+      previewScale: proxy.previewScale,
       width: image.naturalWidth,
       height: image.naturalHeight,
       sizeBytes: file.size,
       mimeType: file.type,
       detectedDpi,
-      hasAlphaChannel: detectAlphaCandidate(file.type, file.name),
+      hasAlphaChannel,
     };
   } catch (err) {
     URL.revokeObjectURL(objectUrl);
@@ -243,7 +310,7 @@ export const Dropzone: React.FC<DropzoneProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-3">
               <img
-                src={artwork.objectUrl}
+                src={artwork.previewUrl}
                 alt={artwork.name}
                 className="h-11 w-11 shrink-0 rounded-lg border border-zinc-200 object-cover dark:border-zinc-700"
               />

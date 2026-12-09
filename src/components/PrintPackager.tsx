@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
   AlertOctagon,
@@ -64,43 +64,56 @@ interface ExportedFileSummary {
 
 interface RatioThumbProps {
   artwork: UploadedArtwork;
-  crop: CropBox;
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
   aspectRatio: number;
   bgColor: string;
 }
 
-const RatioPreviewThumb: React.FC<RatioThumbProps> = ({
-  artwork,
-  crop,
-  aspectRatio,
-  bgColor,
-}) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+const RatioPreviewThumb: React.FC<RatioThumbProps> = memo(
+  ({ artwork, cropX, cropY, cropW, cropH, aspectRatio, bgColor }) => {
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const maxEdge = 120;
-    const w = aspectRatio >= 1 ? maxEdge : Math.max(24, Math.round(maxEdge * aspectRatio));
-    const h = aspectRatio >= 1 ? Math.max(24, Math.round(maxEdge / aspectRatio)) : maxEdge;
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const maxEdge = 120;
+      const w = aspectRatio >= 1 ? maxEdge : Math.max(24, Math.round(maxEdge * aspectRatio));
+      const h = aspectRatio >= 1 ? Math.max(24, Math.round(maxEdge / aspectRatio)) : maxEdge;
 
-    const rendered = renderCropToCanvas(artwork.image, crop, w, h, bgColor);
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, w, h);
-      ctx.drawImage(rendered, 0, 0);
-    }
-  }, [artwork, crop, aspectRatio, bgColor]);
+      // Draw from lightweight <=1600px proxy image directly into visible canvas
+      const s = artwork.previewScale;
+      const rendered = renderCropToCanvas(
+        artwork.previewImage,
+        {
+          x: cropX * s,
+          y: cropY * s,
+          width: cropW * s,
+          height: cropH * s,
+        },
+        w,
+        h,
+        bgColor
+      );
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(rendered, 0, 0);
+      }
+    }, [artwork, cropX, cropY, cropW, cropH, aspectRatio, bgColor]);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className="max-h-14 max-w-14 rounded border border-zinc-200 shadow-2xs dark:border-zinc-700"
-    />
-  );
-};
+    return (
+      <canvas
+        ref={canvasRef}
+        className="max-h-14 max-w-14 rounded border border-zinc-200 shadow-2xs dark:border-zinc-700"
+      />
+    );
+  }
+);
 
 export const PrintPackager: React.FC<PrintPackagerProps> = ({
   artwork,
@@ -483,7 +496,8 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
         {/* Cropper Stage */}
         <CropperEditor
-          imageUrl={artwork.objectUrl}
+          imageUrl={artwork.previewUrl}
+          coordScale={1 / artwork.previewScale}
           aspectRatio={activeOriented.aspectRatio}
           presetKey={`${activePreset.id}-${orientation}-${cropSyncMode}-${cropVersion}`}
           initialCrop={activeInitialCrop}
@@ -529,7 +543,10 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                   <div className="flex h-16 items-center justify-center">
                     <RatioPreviewThumb
                       artwork={artwork}
-                      crop={crop}
+                      cropX={Math.round(crop.x)}
+                      cropY={Math.round(crop.y)}
+                      cropW={Math.round(crop.width)}
+                      cropH={Math.round(crop.height)}
                       aspectRatio={oriented.aspectRatio}
                       bgColor={bgColor}
                     />

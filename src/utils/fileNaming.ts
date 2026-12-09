@@ -423,6 +423,16 @@ export function formatListingZipName(config: NamingConfig): string {
   }).filename;
 }
 
+export interface PreviewFileEntry {
+  id: string;
+  label: string;
+  subtitle: string;
+  filename: string;
+  width: number;
+  height: number;
+  dpi?: number;
+}
+
 export function getPrintNamingPreview(
   config: NamingConfig,
   presets: PrintPreset[],
@@ -430,7 +440,7 @@ export function getPrintNamingPreview(
   ext: 'jpg' | 'png'
 ): {
   zipName: string;
-  files: Array<{ id: PrintPreset['id']; label: string; filename: string }>;
+  files: PreviewFileEntry[];
   safety: ZipSafetyReport;
 } {
   const zipRes = assembleBudgetedFilename({
@@ -447,11 +457,19 @@ export function getPrintNamingPreview(
   });
 
   let anyTruncated = zipRes.truncated;
-  const files = presets.map((preset) => {
+  const files: PreviewFileEntry[] = presets.map((preset) => {
     const oriented = getOrientedPrintPreset(preset, orientation);
     const res = buildPrintFilenameDetailed(config, preset, orientation, ext);
     if (res.truncated) anyTruncated = true;
-    return { id: preset.id, label: oriented.shortLabel, filename: res.filename };
+    return {
+      id: preset.id,
+      label: oriented.shortLabel,
+      subtitle: oriented.sizesSummary,
+      filename: res.filename,
+      width: oriented.width,
+      height: oriented.height,
+      dpi: oriented.dpi,
+    };
   });
 
   const maxInnerLength = files.reduce((max, f) => Math.max(max, f.filename.length), 0);
@@ -478,7 +496,7 @@ export function getListingNamingPreview(
   presets: ListingPreset[]
 ): {
   zipName: string;
-  files: Array<{ id: ListingPreset['id']; label: string; filename: string }>;
+  files: PreviewFileEntry[];
   safety: ZipSafetyReport;
 } {
   const zipRes = assembleBudgetedFilename({
@@ -492,10 +510,17 @@ export function getListingNamingPreview(
   });
 
   let anyTruncated = zipRes.truncated;
-  const files = presets.map((preset) => {
+  const files: PreviewFileEntry[] = presets.map((preset) => {
     const res = buildListingFilenameDetailed(config, preset);
     if (res.truncated) anyTruncated = true;
-    return { id: preset.id, label: preset.shortLabel, filename: res.filename };
+    return {
+      id: preset.id,
+      label: preset.shortLabel,
+      subtitle: preset.label,
+      filename: res.filename,
+      width: preset.width,
+      height: preset.height,
+    };
   });
 
   const maxInnerLength = files.reduce((max, f) => Math.max(max, f.filename.length), 0);

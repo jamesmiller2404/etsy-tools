@@ -108,16 +108,27 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
     [activePresetId]
   );
 
-  // Live canvas preview (including 1:1 Search Grid & 5:4 Mobile simulated crops for 4:3 Listing)
+  const activeCropX = Math.round(activeCrop.x);
+  const activeCropY = Math.round(activeCrop.y);
+  const activeCropW = Math.round(activeCrop.width);
+  const activeCropH = Math.round(activeCrop.height);
+
+  // Live canvas preview using lightweight <=1600px proxy image (exports still use full-res artwork.image)
   useEffect(() => {
     const canvas = mainPreviewCanvasRef.current;
     if (!canvas) return;
 
     const previewWidth = 560;
     const previewHeight = Math.max(70, Math.round(previewWidth / activeAspect));
+    const s = artwork.previewScale;
     const rendered = renderCropToCanvas(
-      artwork.image,
-      activeCrop,
+      artwork.previewImage,
+      {
+        x: activeCropX * s,
+        y: activeCropY * s,
+        width: activeCropW * s,
+        height: activeCropH * s,
+      },
       previewWidth,
       previewHeight,
       bgColor
@@ -162,7 +173,16 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
         }
       }
     }
-  }, [artwork, activeCrop, activeAspect, activePreset.supportsSafeZone, bgColor]);
+  }, [
+    artwork,
+    activeCropX,
+    activeCropY,
+    activeCropW,
+    activeCropH,
+    activeAspect,
+    activePreset.supportsSafeZone,
+    bgColor,
+  ]);
 
   const buildFilename = (preset: ListingPreset): string => {
     return formatListingFilename(namingConfig, preset);
@@ -360,7 +380,8 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
 
         {/* Cropper Stage (viewMode=0 allows zooming out on wide banners with chosen bgColor padding) */}
         <CropperEditor
-          imageUrl={artwork.objectUrl}
+          imageUrl={artwork.previewUrl}
+          coordScale={1 / artwork.previewScale}
           aspectRatio={activeAspect}
           presetKey={`${activePreset.id}-${cropVersion}`}
           initialCrop={activeInitialCrop}

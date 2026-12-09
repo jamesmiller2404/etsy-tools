@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
-  CheckCircle2,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   FileText,
   FolderCog,
   Info,
+  Maximize2,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import { LISTING_PRESETS, Orientation, PRINT_PRESETS } from '../config/presets';
 import {
@@ -42,6 +45,28 @@ const CASING_OPTIONS: Array<{ value: CasingStyle; label: string }> = [
   { value: 'lower', label: 'lower' },
 ];
 
+/**
+ * Splits a filename into stem + extension so the extension stands out cleanly
+ * even when wrapped across two lines in narrow containers.
+ */
+const StyledFilename: React.FC<{ filename: string; className?: string }> = ({
+  filename,
+  className = '',
+}) => {
+  const dotIdx = filename.lastIndexOf('.');
+  if (dotIdx <= 0) {
+    return <span className={`break-all ${className}`}>{filename}</span>;
+  }
+  const stem = filename.slice(0, dotIdx);
+  const ext = filename.slice(dotIdx);
+  return (
+    <span className={`break-all ${className}`}>
+      <span>{stem}</span>
+      <span className="font-semibold text-orange-600 dark:text-orange-400">{ext}</span>
+    </span>
+  );
+};
+
 export const FileNamingPanel: React.FC<FileNamingPanelProps> = ({
   mode,
   config,
@@ -51,7 +76,8 @@ export const FileNamingPanel: React.FC<FileNamingPanelProps> = ({
   activePresetId,
 }) => {
   const [showFormatOptions, setShowFormatOptions] = useState(false);
-  const [showAllPreviewFiles, setShowAllPreviewFiles] = useState(false);
+  const [isManifestOpen, setIsManifestOpen] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<'zip' | 'all' | null>(null);
 
   const preview = useMemo(() => {
     if (mode === 'print') {
@@ -59,6 +85,15 @@ export const FileNamingPanel: React.FC<FileNamingPanelProps> = ({
     }
     return getListingNamingPreview(config, LISTING_PRESETS);
   }, [mode, config, orientation, printExt]);
+
+  useEffect(() => {
+    if (!isManifestOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsManifestOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isManifestOpen]);
 
   const handlePresetSelect = (presetId: NamingPresetId) => {
     const meta = NAMING_PRESETS.find((p) => p.id === presetId);
@@ -70,24 +105,27 @@ export const FileNamingPanel: React.FC<FileNamingPanelProps> = ({
     });
   };
 
+  const handleCopy = async (text: string, target: 'zip' | 'all') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedTarget(target);
+      window.setTimeout(() => {
+        setCopiedTarget((curr) => (curr === target ? null : curr));
+      }, 1500);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
+
   const highlightedFile =
     preview.files.find((f) => f.id === activePresetId) ?? preview.files[0];
 
   return (
     <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 dark:border-zinc-800 dark:bg-zinc-950/60">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-          <FolderCog className="h-3.5 w-3.5 text-orange-500" />
-          <span>File Naming &amp; Organization</span>
-        </div>
-        <span
-          title={`ZIP (${preview.safety.zipNameLength} chars) + longest file (${preview.safety.maxInnerLength} chars) = ${preview.safety.combinedZipPathLength} chars`}
-          className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400"
-        >
-          <CheckCircle2 className="h-3 w-3" />
-          Max {preview.safety.maxInnerLength} chars • ZIP-Safe
-        </span>
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+        <FolderCog className="h-3.5 w-3.5 text-orange-500" />
+        <span>File Naming &amp; Organization</span>
       </div>
 
       {/* Artwork Name + Optional SKU / Prefix */}
@@ -243,73 +281,208 @@ export const FileNamingPanel: React.FC<FileNamingPanelProps> = ({
         </div>
       )}
 
-      {/* Live Filename Preview */}
-      <div className="mt-2.5 rounded-lg border border-zinc-200/80 bg-white px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900">
+      {/* Compact Inline Live Output Preview (Zero Truncation) */}
+      <div className="mt-2.5 rounded-lg border border-zinc-200/80 bg-white px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
             Live Output Preview
           </span>
           <button
             type="button"
-            onClick={() => setShowAllPreviewFiles((prev) => !prev)}
-            className="text-[11px] font-medium text-orange-600 hover:underline dark:text-orange-400"
+            onClick={() => setIsManifestOpen(true)}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-orange-600 transition hover:text-orange-500 hover:underline dark:text-orange-400"
           >
-            {showAllPreviewFiles ? 'Hide list' : `Show all ${preview.files.length} files`}
+            <Maximize2 className="h-3 w-3" />
+            <span>View all {preview.files.length} files</span>
           </button>
         </div>
 
-        <div className="mt-1.5 space-y-1 font-mono text-[11px]">
-          <div className="flex items-center justify-between gap-2 text-zinc-700 dark:text-zinc-300">
-            <span className="flex min-w-0 items-center gap-1.5 truncate">
-              <Archive className="h-3 w-3 shrink-0 text-orange-500" />
-              <span className="truncate">{preview.zipName}</span>
+        <div className="mt-2 space-y-2 text-[11px] leading-snug">
+          {/* ZIP Archive Row */}
+          <div className="flex items-start gap-2">
+            <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded bg-orange-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-300">
+              <Archive className="h-2.5 w-2.5" />
+              ZIP
             </span>
-            <span className="shrink-0 text-[10px] text-zinc-400">
-              {preview.zipName.length}c
-            </span>
+            <StyledFilename
+              filename={preview.zipName}
+              className="font-mono text-zinc-800 dark:text-zinc-200"
+            />
           </div>
 
-          {!showAllPreviewFiles && highlightedFile && (
-            <div className="flex items-center justify-between gap-2 text-zinc-600 dark:text-zinc-400">
-              <span className="flex min-w-0 items-center gap-1.5 truncate">
-                <FileText className="h-3 w-3 shrink-0 text-zinc-400" />
-                <span className="truncate">{highlightedFile.filename}</span>
+          {/* Active File Row */}
+          {highlightedFile && (
+            <div className="flex items-start gap-2 border-t border-zinc-100 pt-2 dark:border-zinc-800/80">
+              <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                <FileText className="h-2.5 w-2.5 text-zinc-400" />
+                {highlightedFile.label}
               </span>
-              <span className="shrink-0 text-[10px] text-zinc-400">
-                {highlightedFile.filename.length}c
-              </span>
+              <StyledFilename
+                filename={highlightedFile.filename}
+                className="font-mono text-zinc-700 dark:text-zinc-300"
+              />
             </div>
           )}
-
-          {showAllPreviewFiles &&
-            preview.files.map((file) => (
-              <div
-                key={file.id}
-                className={`flex items-center justify-between gap-2 ${
-                  file.id === activePresetId
-                    ? 'font-semibold text-orange-700 dark:text-orange-300'
-                    : 'text-zinc-600 dark:text-zinc-400'
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-1.5 truncate">
-                  <FileText className="h-3 w-3 shrink-0 opacity-70" />
-                  <span className="truncate">{file.filename}</span>
-                </span>
-                <span className="shrink-0 text-[10px] opacity-70">{file.filename.length}c</span>
-              </div>
-            ))}
         </div>
 
         {preview.safety.wasTruncated && (
-          <p className="mt-1.5 flex items-start gap-1 border-t border-zinc-100 pt-1.5 text-[10px] text-amber-700 dark:border-zinc-800 dark:text-amber-400">
+          <p className="mt-2 flex items-start gap-1 border-t border-zinc-100 pt-1.5 text-[10px] text-amber-700 dark:border-zinc-800 dark:text-amber-400">
             <Info className="mt-0.5 h-3 w-3 shrink-0" />
             <span>
-              Name auto-shortened to keep Windows ZIP extraction safe while preserving unique file
-              tags.
+              Long title auto-shortened for compatibility while keeping every file tag unique.
             </span>
           </p>
         )}
       </div>
+
+      {/* Spacious Pop-Out Modal for Full Export File Manifest */}
+      {isManifestOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => setIsManifestOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={`manifest-title-${mode}`}
+        >
+          <div
+            className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
+              <div>
+                <h3
+                  id={`manifest-title-${mode}`}
+                  className="text-base font-semibold text-zinc-900 dark:text-white"
+                >
+                  {mode === 'print'
+                    ? `All ${preview.files.length} Print Output Files (300 DPI)`
+                    : `All ${preview.files.length} Listing & Shop Output Files`}
+                </h3>
+                <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                  Exact filenames generated by your current naming style
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsManifestOpen(false)}
+                aria-label="Close output file list"
+                className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+              {/* ZIP Archive Box */}
+              <div className="rounded-xl border border-orange-500/30 bg-orange-50/60 p-3 dark:bg-orange-500/10">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-orange-700 dark:text-orange-300">
+                    <Archive className="h-3.5 w-3.5" />
+                    ZIP Archive Name
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(preview.zipName, 'zip')}
+                    className="inline-flex items-center gap-1 rounded-md border border-orange-500/30 bg-white/80 px-2 py-0.5 text-[11px] font-medium text-orange-700 transition hover:bg-white dark:bg-zinc-900/70 dark:text-orange-300 dark:hover:bg-zinc-900"
+                  >
+                    {copiedTarget === 'zip' ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-500" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="mt-1.5 font-mono text-xs text-zinc-900 dark:text-zinc-100">
+                  <StyledFilename filename={preview.zipName} />
+                </p>
+              </div>
+
+              {/* Full File List */}
+              <div className="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800">
+                <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {preview.files.map((file) => {
+                    const isActive = file.id === activePresetId;
+                    return (
+                      <div
+                        key={file.id}
+                        className={`flex flex-col gap-1 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between ${
+                          isActive
+                            ? 'bg-orange-50/50 dark:bg-orange-500/10'
+                            : 'bg-white dark:bg-zinc-950'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                isActive
+                                  ? 'bg-orange-500 text-white'
+                                  : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+                              }`}
+                            >
+                              {file.label}
+                            </span>
+                            <span className="font-mono text-xs text-zinc-900 dark:text-zinc-100">
+                              <StyledFilename filename={file.filename} />
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                            {file.subtitle} • {file.width.toLocaleString()} ×{' '}
+                            {file.height.toLocaleString()} px
+                            {file.dpi ? ` • ${file.dpi} DPI` : ''}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-200 bg-zinc-50 px-5 py-3 dark:border-zinc-800 dark:bg-zinc-900/50">
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopy(
+                    [preview.zipName, ...preview.files.map((f) => f.filename)].join('\n'),
+                    'all'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+              >
+                {copiedTarget === 'all' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    Copied All Names
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy File List
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsManifestOpen(false)}
+                className="rounded-lg bg-orange-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-orange-500"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
