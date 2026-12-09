@@ -1,3 +1,6 @@
+import { Orientation, PrintPreset } from '../config/presets';
+import { CropBox, FocalPoint } from '../utils/exportImage';
+
 export interface UploadedArtwork {
   file: File;
   name: string;
@@ -16,4 +19,44 @@ export interface UploadedArtwork {
   mimeType: string;
   detectedDpi: number | null;
   hasAlphaChannel: boolean;
+}
+
+export type CropSyncMode = 'synced' | 'per-ratio';
+
+export interface OrientationCropState {
+  focalPoint: FocalPoint;
+  /** Fraction of the maximum possible crop box (1 = full fit, 0.5 = 2x zoomed in) */
+  cropZoomFraction: number;
+  /** Per-ratio saved crops for this orientation */
+  customCrops: Partial<Record<PrintPreset['id'], CropBox>>;
+}
+
+export interface SharedPrintState {
+  orientation: Orientation;
+  cropSyncMode: CropSyncMode;
+  bgColor: string;
+  byOrientation: Record<Orientation, OrientationCropState>;
+}
+
+export function createDefaultOrientationCropState(): OrientationCropState {
+  return {
+    focalPoint: { x: 0.5, y: 0.5 },
+    cropZoomFraction: 1,
+    customCrops: {},
+  };
+}
+
+export function createDefaultSharedPrintState(
+  orientation: Orientation = 'portrait',
+  bgColor = '#FFFFFF'
+): SharedPrintState {
+  return {
+    orientation,
+    cropSyncMode: 'synced',
+    bgColor,
+    byOrientation: {
+      portrait: createDefaultOrientationCropState(),
+      landscape: createDefaultOrientationCropState(),
+    },
+  };
 }

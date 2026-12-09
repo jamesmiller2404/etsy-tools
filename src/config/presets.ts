@@ -16,6 +16,12 @@ export interface PrintPreset {
   buyerSizeTag: string;
   landscapeBuyerSizeTag: string;
   compatibleSizes: string[];
+  stepDownSizes: string[];
+  landscapeStepDownSizes: string[];
+  stepDownCmSizes: string[];
+  landscapeStepDownCmSizes: string[];
+  cmRange: string;
+  landscapeCmRange: string;
 }
 
 export interface ListingPreset {
@@ -55,6 +61,12 @@ export const PRINT_PRESETS: PrintPreset[] = [
     buyerSizeTag: 'up to 24x36',
     landscapeBuyerSizeTag: 'up to 36x24',
     compatibleSizes: ['4×6"', '6×9"', '8×12"', '10×15"', '12×18"', '16×24"', '20×30"', '24×36"'],
+    stepDownSizes: ['24×36"', '20×30"', '16×24"', '12×18"', '8×12"', '4×6"'],
+    landscapeStepDownSizes: ['36×24"', '30×20"', '24×16"', '18×12"', '12×8"', '6×4"'],
+    stepDownCmSizes: ['60×90 cm', '50×75 cm', '40×60 cm', '30×45 cm', '20×30 cm', '10×15 cm'],
+    landscapeStepDownCmSizes: ['90×60 cm', '75×50 cm', '60×40 cm', '45×30 cm', '30×20 cm', '15×10 cm'],
+    cmRange: '10×15 to 60×90 cm',
+    landscapeCmRange: '15×10 to 90×60 cm',
   },
   {
     id: 'ratio-3-4',
@@ -72,6 +84,12 @@ export const PRINT_PRESETS: PrintPreset[] = [
     buyerSizeTag: 'up to 18x24',
     landscapeBuyerSizeTag: 'up to 24x18',
     compatibleSizes: ['6×8"', '9×12"', '12×16"', '15×20"', '18×24"'],
+    stepDownSizes: ['18×24"', '15×20"', '12×16"', '9×12"', '6×8"'],
+    landscapeStepDownSizes: ['24×18"', '20×15"', '16×12"', '12×9"', '8×6"'],
+    stepDownCmSizes: ['45×60 cm', '38×50 cm', '30×40 cm', '23×30 cm', '15×20 cm'],
+    landscapeStepDownCmSizes: ['60×45 cm', '50×38 cm', '40×30 cm', '30×23 cm', '20×15 cm'],
+    cmRange: '15×20 to 45×60 cm',
+    landscapeCmRange: '20×15 to 60×45 cm',
   },
   {
     id: 'ratio-4-5',
@@ -89,6 +107,12 @@ export const PRINT_PRESETS: PrintPreset[] = [
     buyerSizeTag: 'up to 16x20',
     landscapeBuyerSizeTag: 'up to 20x16',
     compatibleSizes: ['4×5"', '8×10"', '12×15"', '16×20"'],
+    stepDownSizes: ['16×20"', '12×15"', '8×10"', '4×5"'],
+    landscapeStepDownSizes: ['20×16"', '15×12"', '10×8"', '5×4"'],
+    stepDownCmSizes: ['40×50 cm', '30×38 cm', '20×25 cm', '10×12.5 cm'],
+    landscapeStepDownCmSizes: ['50×40 cm', '38×30 cm', '25×20 cm', '12.5×10 cm'],
+    cmRange: '10×12.5 to 40×50 cm',
+    landscapeCmRange: '12.5×10 to 50×40 cm',
   },
   {
     id: 'ratio-11-14',
@@ -106,6 +130,12 @@ export const PRINT_PRESETS: PrintPreset[] = [
     buyerSizeTag: '11x14in',
     landscapeBuyerSizeTag: '14x11in',
     compatibleSizes: ['11×14"'],
+    stepDownSizes: ['11×14" Exact'],
+    landscapeStepDownSizes: ['14×11" Exact'],
+    stepDownCmSizes: ['28×35.5 cm Exact'],
+    landscapeStepDownCmSizes: ['35.5×28 cm Exact'],
+    cmRange: '28×35.5 cm',
+    landscapeCmRange: '35.5×28 cm',
   },
   {
     id: 'ratio-iso',
@@ -123,6 +153,40 @@ export const PRINT_PRESETS: PrintPreset[] = [
     buyerSizeTag: 'A5 to A1',
     landscapeBuyerSizeTag: 'A5 to A1',
     compatibleSizes: ['A5', 'A4', 'A3', 'A2', 'A1', '50×70 cm'],
+    stepDownSizes: [
+      'A1 • 59.4×84.1 cm',
+      'A2 • 42×59.4 cm',
+      'A3 • 29.7×42 cm',
+      'A4 • 21×29.7 cm',
+      'A5 • 14.8×21 cm',
+      '50×70 cm',
+    ],
+    landscapeStepDownSizes: [
+      'A1 • 84.1×59.4 cm',
+      'A2 • 59.4×42 cm',
+      'A3 • 42×29.7 cm',
+      'A4 • 29.7×21 cm',
+      'A5 • 21×14.8 cm',
+      '70×50 cm',
+    ],
+    stepDownCmSizes: [
+      'A1 • 59.4×84.1 cm',
+      'A2 • 42×59.4 cm',
+      'A3 • 29.7×42 cm',
+      'A4 • 21×29.7 cm',
+      'A5 • 14.8×21 cm',
+      '50×70 cm',
+    ],
+    landscapeStepDownCmSizes: [
+      'A1 • 84.1×59.4 cm',
+      'A2 • 59.4×42 cm',
+      'A3 • 42×29.7 cm',
+      'A4 • 29.7×21 cm',
+      'A5 • 21×14.8 cm',
+      '70×50 cm',
+    ],
+    cmRange: '14.8×21 to 59.4×84.1 cm',
+    landscapeCmRange: '21×14.8 to 84.1×59.4 cm',
   },
 ];
 
@@ -240,6 +304,9 @@ export interface OrientedPrintPreset {
   fileTag: string;
   sizesSummary: string;
   buyerSizeTag: string;
+  stepDownSizes: string[];
+  stepDownCmSizes: string[];
+  cmRange: string;
   width: number;
   height: number;
   aspectRatio: number;
@@ -260,6 +327,9 @@ export function getOrientedPrintPreset(
     fileTag: isLandscape ? preset.landscapeFileTag : preset.fileTag,
     sizesSummary: isLandscape ? preset.landscapeSizesSummary : preset.sizesSummary,
     buyerSizeTag: isLandscape ? preset.landscapeBuyerSizeTag : preset.buyerSizeTag,
+    stepDownSizes: isLandscape ? preset.landscapeStepDownSizes : preset.stepDownSizes,
+    stepDownCmSizes: isLandscape ? preset.landscapeStepDownCmSizes : preset.stepDownCmSizes,
+    cmRange: isLandscape ? preset.landscapeCmRange : preset.cmRange,
     width,
     height,
     aspectRatio: width / height,

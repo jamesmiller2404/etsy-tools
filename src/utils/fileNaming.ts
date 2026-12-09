@@ -423,6 +423,27 @@ export function formatListingZipName(config: NamingConfig): string {
   }).filename;
 }
 
+export function formatSizeGuideFilename(
+  config: NamingConfig,
+  aspect: '4:3' | '1:1'
+): string {
+  const aspectTag = aspect === '4:3' ? '4x3' : '1x1';
+  const tag =
+    config.casing === 'lower'
+      ? `size${config.separator}guide${config.separator}${aspectTag}`
+      : sanitizeSegment(`size guide ${aspectTag}`, config.separator, config.casing);
+
+  return assembleBudgetedFilename({
+    prefixRaw: config.prefix,
+    nameRaw: config.baseName,
+    trailingMeta: [tag],
+    separator: config.separator,
+    casing: config.casing,
+    extension: 'jpg',
+    maxLength: MAX_INNER_FILE_LENGTH,
+  }).filename;
+}
+
 export interface PreviewFileEntry {
   id: string;
   label: string;

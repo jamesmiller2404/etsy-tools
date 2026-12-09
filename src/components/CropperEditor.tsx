@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import Cropper from 'cropperjs';
 import 'cropperjs/dist/cropper.css';
-import { Crop, Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Crop, Magnet, Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { CropBox } from '../utils/exportImage';
 
 interface CropperEditorProps {
@@ -20,7 +20,23 @@ interface CropperEditorProps {
   stageHeightClass?: string;
 }
 
+interface ScreenBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface SnapGuides {
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+}
+
 const MAX_ZOOM_PERCENT = 400;
+const SNAP_THRESHOLD_PX = 12;
+const RESIZE_ACTIONS = new Set(['e', 'w', 'n', 's', 'ne', 'nw', 'se', 'sw']);
 
 const CropperEditorInner: React.FC<CropperEditorProps> = ({
   imageUrl,
@@ -39,10 +55,22 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
   const initialCropRef = useRef(initialCrop);
   const aspectRatioRef = useRef(aspectRatio);
   const coordScaleRef = useRef(coordScale);
+  const viewModeRef = useRef(viewMode);
   const baseRatioRef = useRef<number | null>(null);
   const isApplyingExternalRef = useRef(false);
+  const isSnappingRef = useRef(false);
   const rafIdRef = useRef<number | null>(null);
   const lastEmittedRef = useRef<CropBox | null>(null);
+
+  // Magnetic snapping state & virtual unsnapped tracking (prevents edge stickiness)
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const snapEnabledRef = useRef(snapEnabled);
+  snapEnabledRef.current = snapEnabled;
+
+  const activeActionRef = useRef<string | null>(null);
+  const virtualBoxRef = useRef<ScreenBox | null>(null);
+  const lastObservedBoxRef = useRef<ScreenBox | null>(null);
+  const [snapGuides, setSnapGuides] = useState<SnapGuides>({});
 
   const minZoomPercent = viewMode === 0 ? 25 : 100;
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -52,6 +80,7 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
   initialCropRef.current = initialCrop;
   aspectRatioRef.current = aspectRatio;
   coordScaleRef.current = coordScale;
+  viewModeRef.current = viewMode;
 
   const toPreviewData = (crop: CropBox): CropBox => {
     const s = coordScaleRef.current || 1;
@@ -115,12 +144,191 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
     onCropChangeRef.current(next);
   };
 
+  /**
+   * Computes magnetic edge snap against the 4 rendered image edges in screen pixels
+   * for both moving (`all`) and aspect-locked resizing (`e|w|n|s|ne|nw|se|sw`).
+   */
+  const applyMagneticSnap = (instance: Cropper) => {
+    if (!snapEnabledRef.current || isApplyingExternalRef.current || isSnappingRef.current) return;
+    const action = activeActionRef.current;
+    if (!action || (action !== 'all' && !RESIZE_ACTIONS.has(action))) return;
+
+    const currentBox = instance.getCropBoxData();
+    const prevObserved = lastObservedBoxRef.current;
+    const vBox = virtualBoxRef.current;
+    if (!prevObserved || !vBox) return;
+
+    // Accumulate raw user pointer delta onto the virtual unsnapped box
+    vBox.left += currentBox.left - prevObserved.left;
+    vBox.top += currentBox.top - prevObserved.top;
+    vBox.width += currentBox.width - prevObserved.width;
+    vBox.height += currentBox.height - prevObserved.height;
+
+    const canvasData = instance.getCanvasData();
+    const imgLeft = canvasData.left;
+    const imgTop = canvasData.top;
+    const imgRight = canvasData.left + canvasData.width;
+    const imgBottom = canvasData.top + canvasData.height;
+
+    let target: ScreenBox = {
+      left: vBox.left,
+      top: vBox.top,
+      width: vBox.width,
+      height: vBox.height,
+    };
+    let didSnap = false;
+
+    if (action === 'all') {
+      // Moving the crop rectangle: snap any of the 4 edges independently
+      if (Math.abs(target.left - imgLeft) <= SNAP_THRESHOLD_PX) {
+        target.left = imgLeft;
+        didSnap = true;
+      } else if (Math.abs(target.left + target.width - imgRight) <= SNAP_THRESHOLD_PX) {
+        target.left = imgRight - target.width;
+        didSnap = true;
+      }
+
+      if (Math.abs(target.top - imgTop) <= SNAP_THRESHOLD_PX) {
+        target.top = imgTop;
+        didSnap = true;
+      } else if (Math.abs(target.top + target.height - imgBottom) <= SNAP_THRESHOLD_PX) {
+        target.top = imgBottom - target.height;
+        didSnap = true;
+      }
+    } else if (RESIZE_ACTIONS.has(action)) {
+      // Resizing the crop rectangle while preserving locked aspect ratio
+      const ar = aspectRatioRef.current;
+      const vRight = vBox.left + vBox.width;
+      const vBottom = vBox.top + vBox.height;
+
+      type Candidate = { box: ScreenBox; dist: number };
+      const candidates: Candidate[] = [];
+
+      const isValidInBounds = (b: ScreenBox): boolean => {
+        if (b.width < 12 || b.height < 12) return false;
+        if (viewModeRef.current === 0) return true;
+        const eps = 1.5;
+        return (
+          b.left >= imgLeft - eps &&
+          b.top >= imgTop - eps &&
+          b.left + b.width <= imgRight + eps &&
+          b.top + b.height <= imgBottom + eps
+        );
+      };
+
+      if (action.includes('e')) {
+        const dist = Math.abs(vRight - imgRight);
+        if (dist <= SNAP_THRESHOLD_PX) {
+          const w = imgRight - vBox.left;
+          const h = w / ar;
+          const top = action.includes('n')
+            ? vBottom - h
+            : action.includes('s')
+              ? vBox.top
+              : vBox.top + (vBox.height - h) / 2;
+          const box = { left: vBox.left, top, width: w, height: h };
+          if (isValidInBounds(box)) candidates.push({ box, dist });
+        }
+      }
+
+      if (action.includes('w')) {
+        const dist = Math.abs(vBox.left - imgLeft);
+        if (dist <= SNAP_THRESHOLD_PX) {
+          const w = vRight - imgLeft;
+          const h = w / ar;
+          const top = action.includes('n')
+            ? vBottom - h
+            : action.includes('s')
+              ? vBox.top
+              : vBox.top + (vBox.height - h) / 2;
+          const box = { left: imgLeft, top, width: w, height: h };
+          if (isValidInBounds(box)) candidates.push({ box, dist });
+        }
+      }
+
+      if (action.includes('s')) {
+        const dist = Math.abs(vBottom - imgBottom);
+        if (dist <= SNAP_THRESHOLD_PX) {
+          const h = imgBottom - vBox.top;
+          const w = h * ar;
+          const left = action.includes('w')
+            ? vRight - w
+            : action.includes('e')
+              ? vBox.left
+              : vBox.left + (vBox.width - w) / 2;
+          const box = { left, top: vBox.top, width: w, height: h };
+          if (isValidInBounds(box)) candidates.push({ box, dist });
+        }
+      }
+
+      if (action.includes('n')) {
+        const dist = Math.abs(vBox.top - imgTop);
+        if (dist <= SNAP_THRESHOLD_PX) {
+          const h = vBottom - imgTop;
+          const w = h * ar;
+          const left = action.includes('w')
+            ? vRight - w
+            : action.includes('e')
+              ? vBox.left
+              : vBox.left + (vBox.width - w) / 2;
+          const box = { left, top: imgTop, width: w, height: h };
+          if (isValidInBounds(box)) candidates.push({ box, dist });
+        }
+      }
+
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => a.dist - b.dist);
+        target = candidates[0].box;
+        didSnap = true;
+      }
+    }
+
+    // Apply snapped (or released virtual) coordinates if different from Cropper's current box
+    const needsUpdate =
+      Math.abs(target.left - currentBox.left) > 0.25 ||
+      Math.abs(target.top - currentBox.top) > 0.25 ||
+      Math.abs(target.width - currentBox.width) > 0.25 ||
+      Math.abs(target.height - currentBox.height) > 0.25;
+
+    if (needsUpdate) {
+      isSnappingRef.current = true;
+      instance.setCropBoxData(target);
+      isSnappingRef.current = false;
+    }
+
+    const appliedBox = instance.getCropBoxData();
+    lastObservedBoxRef.current = {
+      left: appliedBox.left,
+      top: appliedBox.top,
+      width: appliedBox.width,
+      height: appliedBox.height,
+    };
+
+    // Show crisp visual guide lines along any currently snapped image edge
+    if (didSnap) {
+      const guides: SnapGuides = {};
+      const tol = 1.75;
+      if (Math.abs(appliedBox.left - imgLeft) <= tol) guides.left = imgLeft;
+      if (Math.abs(appliedBox.left + appliedBox.width - imgRight) <= tol) guides.right = imgRight;
+      if (Math.abs(appliedBox.top - imgTop) <= tol) guides.top = imgTop;
+      if (Math.abs(appliedBox.top + appliedBox.height - imgBottom) <= tol)
+        guides.bottom = imgBottom;
+      setSnapGuides(guides);
+    } else {
+      setSnapGuides((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    }
+  };
+
   // Initialize / destroy Cropper when imageUrl or viewMode changes
   useEffect(() => {
     const imgEl = imgRef.current;
     if (!imgEl) return;
     lastEmittedRef.current = null;
     baseRatioRef.current = null;
+    activeActionRef.current = null;
+    virtualBoxRef.current = null;
+    lastObservedBoxRef.current = null;
+    setSnapGuides({});
     setZoomPercent(100);
 
     const cropper = new Cropper(imgEl, {
@@ -150,6 +358,21 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
         }
         emitCrop(cropper, true);
       },
+      cropstart(e) {
+        const action = e.detail.action;
+        activeActionRef.current = action;
+        if (action === 'all' || RESIZE_ACTIONS.has(action)) {
+          const box = cropper.getCropBoxData();
+          const snapshot: ScreenBox = {
+            left: box.left,
+            top: box.top,
+            width: box.width,
+            height: box.height,
+          };
+          virtualBoxRef.current = { ...snapshot };
+          lastObservedBoxRef.current = { ...snapshot };
+        }
+      },
       zoom(e) {
         const base = baseRatioRef.current;
         if (!base || base <= 0) return;
@@ -163,7 +386,9 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
         }
       },
       crop() {
-        if (isApplyingExternalRef.current) return;
+        if (isApplyingExternalRef.current || isSnappingRef.current) return;
+        applyMagneticSnap(cropper);
+
         if (rafIdRef.current !== null) return;
         rafIdRef.current = window.requestAnimationFrame(() => {
           rafIdRef.current = null;
@@ -173,6 +398,10 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
         });
       },
       cropend() {
+        activeActionRef.current = null;
+        virtualBoxRef.current = null;
+        lastObservedBoxRef.current = null;
+        setSnapGuides({});
         if (cropperRef.current) {
           emitCrop(cropperRef.current, true);
         }
@@ -280,6 +509,34 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
           alt="Artwork crop stage"
           className="block max-h-full max-w-full opacity-0"
         />
+
+        {/* Visual Magnetic Edge-Snap Guide Lines */}
+        <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+          {snapGuides.left !== undefined && (
+            <div
+              className="absolute inset-y-0 w-0.5 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]"
+              style={{ left: `${snapGuides.left}px` }}
+            />
+          )}
+          {snapGuides.right !== undefined && (
+            <div
+              className="absolute inset-y-0 w-0.5 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]"
+              style={{ left: `${snapGuides.right - 1}px` }}
+            />
+          )}
+          {snapGuides.top !== undefined && (
+            <div
+              className="absolute inset-x-0 h-0.5 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]"
+              style={{ top: `${snapGuides.top}px` }}
+            />
+          )}
+          {snapGuides.bottom !== undefined && (
+            <div
+              className="absolute inset-x-0 h-0.5 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]"
+              style={{ top: `${snapGuides.bottom - 1}px` }}
+            />
+          )}
+        </div>
       </div>
 
       {/* Studio Zoom Slider, Pixel Readout & Stage Controls */}
@@ -342,6 +599,24 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
           )}
 
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setSnapEnabled((prev) => !prev)}
+              aria-pressed={snapEnabled}
+              title={
+                snapEnabled
+                  ? 'Magnetic edge snapping is ON (click to disable)'
+                  : 'Magnetic edge snapping is OFF (click to enable)'
+              }
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-medium transition ${
+                snapEnabled
+                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-400'
+                  : 'border-zinc-200 text-zinc-500 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <Magnet className="h-3.5 w-3.5" />
+              Snap
+            </button>
             <button
               type="button"
               onClick={handleFitCenter}

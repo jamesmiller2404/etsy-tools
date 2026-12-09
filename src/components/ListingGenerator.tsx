@@ -11,11 +11,12 @@ import {
   Image as ImageIcon,
   Loader2,
   Palette,
+  Sparkles,
   Store,
   Zap,
 } from 'lucide-react';
-import { BG_COLOR_SWATCHES, LISTING_PRESETS, ListingPreset } from '../config/presets';
-import { UploadedArtwork } from '../types/artwork';
+import { BG_COLOR_SWATCHES, LISTING_PRESETS, ListingPreset, Orientation } from '../config/presets';
+import { SharedPrintState, UploadedArtwork } from '../types/artwork';
 import {
   computeSyncedCropBox,
   CropBox,
@@ -27,25 +28,43 @@ import {
 import {
   formatListingFilename,
   formatListingZipName,
+  formatSizeGuideFilename,
   NamingConfig,
 } from '../utils/fileNaming';
 import { assessCropQuality } from '../utils/resolution';
+import {
+  exportSizeGuideJpeg,
+  SizeGuideConfig,
+} from '../utils/sizeGuideGenerator';
 import { CropperEditor } from './CropperEditor';
 import { FileNamingPanel } from './FileNamingPanel';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
+import { SizeGuideStudio } from './SizeGuideStudio';
 
 interface ListingGeneratorProps {
   artwork: UploadedArtwork;
   namingConfig: NamingConfig;
   onNamingChange: (next: NamingConfig) => void;
+  printState: SharedPrintState;
+  onPrintStateChange: React.Dispatch<React.SetStateAction<SharedPrintState>>;
+  sizeGuideConfig: SizeGuideConfig;
+  onSizeGuideConfigChange: (next: SizeGuideConfig) => void;
 }
+
+type ListingSelectionId = ListingPreset['id'] | 'size-guide';
 
 export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
   artwork,
   namingConfig,
   onNamingChange,
+  printState,
+  onPrintStateChange,
+  sizeGuideConfig,
+  onSizeGuideConfigChange,
 }) => {
-  const [activePresetId, setActivePresetId] = useState<ListingPreset['id']>('listing-landscape');
+  const [selectedView, setSelectedView] = useState<ListingSelectionId>('listing-landscape');
+  const activePresetId: ListingPreset['id'] =
+    selectedView === 'size-guide' ? 'listing-landscape' : selectedView;
   const [crops, setCrops] = useState<Partial<Record<ListingPreset['id'], CropBox>>>({});
   const [showSafeZones, setShowSafeZones] = useState(true);
   const [bgColor, setBgColor] = useState('#FFFFFF');
@@ -257,6 +276,18 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
         zip.file(buildFilename(preset), blob, { compression: 'STORE' });
       }
 
+      // Also include the buyer-facing Print Size Guide graphic synced with Mode 1 crops
+      setExportProgress('Generating Print Size Guide Graphic...');
+      await new Promise((r) => setTimeout(r, 25));
+      const sizeGuideBlob = await exportSizeGuideJpeg(artwork, printState, sizeGuideConfig, {
+        autoCompress1MB,
+      });
+      zip.file(
+        formatSizeGuideFilename(namingConfig, sizeGuideConfig.aspect),
+        sizeGuideBlob,
+        { compression: 'STORE' }
+      );
+
       setExportProgress('Packaging Etsy Shop & Listing ZIP...');
       await new Promise((r) => setTimeout(r, 25));
       const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
@@ -265,7 +296,7 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
       triggerDownload(zipBlob, zipFilename);
 
       setLastExport({
-        label: 'All 6 Listing & Shop Assets (ZIP)',
+        label: 'All Listing, Shop & Size Guide Assets (ZIP)',
         filename: zipFilename,
         sizeBytes: zipBlob.size,
         width: 0,
@@ -294,76 +325,130 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
     [activeCrop.width, activeCrop.height, activePreset.width, activePreset.height]
   );
 
+  const presetSelectorCard = (
+    <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            <ImageIcon className="h-3.5 w-3.5 text-orange-500" />
+            Listing Photos (&lt; 1 MB)
+          </h3>
+          <div className="grid grid-cols-2 gap-2">
+            {listingPresets.map((preset) => {
+              const isActive = selectedView === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setSelectedView(preset.id)}
+                  className={`rounded-lg border px-3 py-2 text-left transition ${
+                    isActive
+                      ? 'border-orange-500 bg-orange-50/70 ring-1 ring-orange-500/40 dark:bg-orange-500/10'
+                      : 'border-zinc-200 bg-zinc-50/70 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950/60 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    {preset.shortLabel}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {preset.width}×{preset.height}
+                  </div>
+                </button>
+              );
+            })}
+
+            {/* Print Size Guide Infographic Preset */}
+            <button
+              type="button"
+              onClick={() => setSelectedView('size-guide')}
+              className={`col-span-2 flex items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
+                selectedView === 'size-guide'
+                  ? 'border-orange-500 bg-orange-50/70 ring-1 ring-orange-500/40 dark:bg-orange-500/10'
+                  : 'border-orange-500/30 bg-orange-50/30 hover:border-orange-500/60 dark:border-orange-500/30 dark:bg-orange-500/5 dark:hover:border-orange-500/50'
+              }`}
+            >
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  <Sparkles className="h-3.5 w-3.5 text-orange-500" />
+                  Print Size Guide Graphic
+                </div>
+                <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  Shows all 5 cropped ratios &amp; step-down sizes
+                </div>
+              </div>
+              <span className="shrink-0 rounded-md bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-300">
+                4:3 / 1:1
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            <Store className="h-3.5 w-3.5 text-orange-500" />
+            Shop Branding
+          </h3>
+          <div className="grid grid-cols-2 gap-2">
+            {shopPresets.map((preset) => {
+              const isActive = selectedView === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setSelectedView(preset.id)}
+                  className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                    isActive
+                      ? 'border-orange-500 bg-orange-50/70 ring-1 ring-orange-500/40 dark:bg-orange-500/10'
+                      : 'border-zinc-200 bg-zinc-50/70 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950/60 dark:hover:border-zinc-700'
+                  }`}
+                >
+                  <div className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                    {preset.shortLabel}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {preset.width}×{preset.height}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const handleOrientationChange = useCallback(
+    (next: Orientation) => {
+      onPrintStateChange((prev) =>
+        prev.orientation === next ? prev : { ...prev, orientation: next }
+      );
+    },
+    [onPrintStateChange]
+  );
+
+  if (selectedView === 'size-guide') {
+    return (
+      <div className="space-y-5">
+        {presetSelectorCard}
+        <SizeGuideStudio
+          artwork={artwork}
+          printState={printState}
+          onOrientationChange={handleOrientationChange}
+          namingConfig={namingConfig}
+          config={sizeGuideConfig}
+          onConfigChange={onSizeGuideConfigChange}
+          variant="inline"
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Left Column: Preset Selector & Cropper */}
       <div className="space-y-4 lg:col-span-7">
         {/* Preset Selector Card */}
-        <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                <ImageIcon className="h-3.5 w-3.5 text-orange-500" />
-                Listing Photos (&lt; 1 MB)
-              </h3>
-              <div className="grid grid-cols-2 gap-2">
-                {listingPresets.map((preset) => {
-                  const isActive = preset.id === activePresetId;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => setActivePresetId(preset.id)}
-                      className={`rounded-lg border px-3 py-2 text-left transition ${
-                        isActive
-                          ? 'border-orange-500 bg-orange-50/70 ring-1 ring-orange-500/40 dark:bg-orange-500/10'
-                          : 'border-zinc-200 bg-zinc-50/70 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950/60 dark:hover:border-zinc-700'
-                      }`}
-                    >
-                      <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                        {preset.shortLabel}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {preset.width}×{preset.height}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <h3 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                <Store className="h-3.5 w-3.5 text-orange-500" />
-                Shop Branding
-              </h3>
-              <div className="grid grid-cols-2 gap-2">
-                {shopPresets.map((preset) => {
-                  const isActive = preset.id === activePresetId;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => setActivePresetId(preset.id)}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition ${
-                        isActive
-                          ? 'border-orange-500 bg-orange-50/70 ring-1 ring-orange-500/40 dark:bg-orange-500/10'
-                          : 'border-zinc-200 bg-zinc-50/70 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950/60 dark:hover:border-zinc-700'
-                      }`}
-                    >
-                      <div className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                        {preset.shortLabel}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                        {preset.width}×{preset.height}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
+        {presetSelectorCard}
 
         {/* Active Preset Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -598,7 +683,7 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
             >
               <Archive className="h-3.5 w-3.5 text-orange-500" />
-              Download All 6 Listing &amp; Shop Assets as ZIP
+              Download All Listing, Shop &amp; Size Guide Assets (ZIP)
             </button>
           </div>
 

@@ -12,12 +12,20 @@ import { Dropzone } from './components/Dropzone';
 import { HelpModal } from './components/HelpModal';
 import { ListingGenerator } from './components/ListingGenerator';
 import { PrintPackager } from './components/PrintPackager';
-import { UploadedArtwork } from './types/artwork';
+import {
+  createDefaultSharedPrintState,
+  SharedPrintState,
+  UploadedArtwork,
+} from './types/artwork';
 import {
   loadSavedNamingPreferences,
   NamingConfig,
   saveNamingPreferences,
 } from './utils/fileNaming';
+import {
+  DEFAULT_SIZE_GUIDE_CONFIG,
+  SizeGuideConfig,
+} from './utils/sizeGuideGenerator';
 
 
 type WorkspaceMode = 'print-packager' | 'listing-generator';
@@ -31,6 +39,12 @@ export const App: React.FC = () => {
     baseName: 'artwork',
     ...loadSavedNamingPreferences(),
   }));
+  const [printState, setPrintState] = useState<SharedPrintState>(() =>
+    createDefaultSharedPrintState('portrait', '#FFFFFF')
+  );
+  const [sizeGuideConfig, setSizeGuideConfig] = useState<SizeGuideConfig>(
+    DEFAULT_SIZE_GUIDE_CONFIG
+  );
   const [theme, setTheme] = useState<Theme>(() => {
     try {
       const saved = window.localStorage.getItem('etsyprep-theme');
@@ -81,6 +95,12 @@ export const App: React.FC = () => {
       ...prev,
       baseName: next.baseName,
     }));
+    setPrintState((prev) =>
+      createDefaultSharedPrintState(
+        next.width > next.height ? 'landscape' : 'portrait',
+        prev.bgColor
+      )
+    );
   }, []);
 
   const handleNamingChange = useCallback((next: NamingConfig) => {
@@ -269,12 +289,20 @@ export const App: React.FC = () => {
                 artwork={artwork}
                 namingConfig={namingConfig}
                 onNamingChange={handleNamingChange}
+                printState={printState}
+                onPrintStateChange={setPrintState}
+                sizeGuideConfig={sizeGuideConfig}
+                onSizeGuideConfigChange={setSizeGuideConfig}
               />
             ) : (
               <ListingGenerator
                 artwork={artwork}
                 namingConfig={namingConfig}
                 onNamingChange={handleNamingChange}
+                printState={printState}
+                onPrintStateChange={setPrintState}
+                sizeGuideConfig={sizeGuideConfig}
+                onSizeGuideConfigChange={setSizeGuideConfig}
               />
             )}
           </div>

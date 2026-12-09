@@ -13,6 +13,7 @@ import {
   RectangleHorizontal,
   RectangleVertical,
   Sliders,
+  Sparkles,
 } from 'lucide-react';
 import {
   BG_COLOR_SWATCHES,
@@ -23,13 +24,12 @@ import {
   PRINT_PRESETS,
   PrintPreset,
 } from '../config/presets';
-import { UploadedArtwork } from '../types/artwork';
+import { CropSyncMode, SharedPrintState, UploadedArtwork } from '../types/artwork';
 import {
   computeSyncedCropBox,
   CropBox,
   exportUnderSizeLimit,
   extractFocalPoint,
-  FocalPoint,
   formatBytes,
   renderCropToCanvas,
   triggerDownload,
@@ -40,16 +40,21 @@ import {
   NamingConfig,
 } from '../utils/fileNaming';
 import { assessCropQuality } from '../utils/resolution';
+import { resolvePrintCrop, SizeGuideConfig } from '../utils/sizeGuideGenerator';
 import { CropperEditor } from './CropperEditor';
 import { FileNamingPanel } from './FileNamingPanel';
+import { SizeGuideStudio } from './SizeGuideStudio';
 
 interface PrintPackagerProps {
   artwork: UploadedArtwork;
   namingConfig: NamingConfig;
   onNamingChange: (next: NamingConfig) => void;
+  printState: SharedPrintState;
+  onPrintStateChange: React.Dispatch<React.SetStateAction<SharedPrintState>>;
+  sizeGuideConfig: SizeGuideConfig;
+  onSizeGuideConfigChange: (next: SizeGuideConfig) => void;
 }
 
-type CropSyncMode = 'synced' | 'per-ratio';
 type ExportFormat = 'jpeg' | 'png';
 
 interface ExportedFileSummary {
@@ -119,19 +124,18 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
   artwork,
   namingConfig,
   onNamingChange,
+  printState,
+  onPrintStateChange,
+  sizeGuideConfig,
+  onSizeGuideConfigChange,
 }) => {
-  const defaultOrientation: Orientation =
-    artwork.width > artwork.height ? 'landscape' : 'portrait';
+  const { orientation, cropSyncMode, bgColor } = printState;
 
-  const [orientation, setOrientation] = useState<Orientation>(defaultOrientation);
   const [activePresetId, setActivePresetId] = useState<PrintPreset['id']>('ratio-2-3');
-  const [cropSyncMode, setCropSyncMode] = useState<CropSyncMode>('synced');
-  const [focalPoint, setFocalPoint] = useState<FocalPoint>({ x: 0.5, y: 0.5 });
-  const [customCrops, setCustomCrops] = useState<Partial<Record<PrintPreset['id'], CropBox>>>({});
   const [keepUnder20MB, setKeepUnder20MB] = useState(true);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('jpeg');
-  const [bgColor, setBgColor] = useState('#FFFFFF');
   const [cropVersion, setCropVersion] = useState(0);
+  const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
 
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number; label: string } | null>(
@@ -144,11 +148,8 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
   } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  // Reset crop state when a brand-new artwork is uploaded
+  // Reset local export UI & cropper key when a brand-new artwork is uploaded
   useEffect(() => {
-    setOrientation(artwork.width > artwork.height ? 'landscape' : 'portrait');
-    setFocalPoint({ x: 0.5, y: 0.5 });
-    setCustomCrops({});
     setLastExportSummary(null);
     setExportError(null);
     setCropVersion((v) => v + 1);
@@ -164,16 +165,10 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     [activePreset, orientation]
   );
 
-  // Resolve effective CropBox for any preset based on sync mode
+  // Resolve effective CropBox via single shared source of truth (matches Size Guide & exports)
   const getCropForPreset = useCallback(
-    (preset: PrintPreset): CropBox => {
-      const dims = getOrientedDimensions(preset, orientation);
-      if (cropSyncMode === 'per-ratio' && customCrops[preset.id]) {
-        return customCrops[preset.id]!;
-      }
-      return computeSyncedCropBox(artwork.width, artwork.height, dims.aspectRatio, focalPoint);
-    },
-    [artwork.width, artwork.height, orientation, cropSyncMode, customCrops, focalPoint]
+    (preset: PrintPreset): CropBox => resolvePrintCrop(artwork, printState, preset),
+    [artwork, printState]
   );
 
   const activeInitialCrop = useMemo(
@@ -185,42 +180,92 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
   const handleCropChange = useCallback(
     (crop: CropBox) => {
-      if (cropSyncMode === 'synced') {
-        const nextFocal = extractFocalPoint(crop, artwork.width, artwork.height);
-        setFocalPoint(nextFocal);
-        setCustomCrops((prev) => ({ ...prev, [activePresetId]: crop }));
-      } else {
-        setCustomCrops((prev) => ({ ...prev, [activePresetId]: crop }));
-      }
+      onPrintStateChange((prev) => {
+        const currentOrient = prev.orientation;
+        const orientState = prev.byOrientation[currentOrient];
+        const preset = PRINT_PRESETS.find((p) => p.id === activePresetId) ?? PRINT_PRESETS[0];
+        const dims = getOrientedDimensions(preset, currentOrient);
+        const maxFit = computeSyncedCropBox(artwork.width, artwork.height, dims.aspectRatio);
+        const nextZoomFraction = Math.max(
+          0.05,
+          Math.min(1, crop.width / Math.max(1, maxFit.width))
+        );
+
+        if (prev.cropSyncMode === 'synced') {
+          const nextFocal = extractFocalPoint(crop, artwork.width, artwork.height);
+          return {
+            ...prev,
+            byOrientation: {
+              ...prev.byOrientation,
+              [currentOrient]: {
+                focalPoint: nextFocal,
+                cropZoomFraction: nextZoomFraction,
+                customCrops: { ...orientState.customCrops, [activePresetId]: crop },
+              },
+            },
+          };
+        }
+
+        return {
+          ...prev,
+          byOrientation: {
+            ...prev.byOrientation,
+            [currentOrient]: {
+              ...orientState,
+              customCrops: { ...orientState.customCrops, [activePresetId]: crop },
+            },
+          },
+        };
+      });
     },
-    [cropSyncMode, artwork.width, artwork.height, activePresetId]
+    [onPrintStateChange, artwork.width, artwork.height, activePresetId]
   );
 
   const handleOrientationChange = (next: Orientation) => {
     if (next === orientation) return;
-    setOrientation(next);
-    setCustomCrops({});
+    onPrintStateChange((prev) => ({
+      ...prev,
+      orientation: next,
+    }));
     setCropVersion((v) => v + 1);
   };
 
   const handleSyncModeChange = (mode: CropSyncMode) => {
     if (mode === cropSyncMode) return;
-    if (mode === 'per-ratio') {
-      // Seed each preset with its current synced crop so switching feels seamless
-      const seeded: Partial<Record<PrintPreset['id'], CropBox>> = {};
-      for (const preset of PRINT_PRESETS) {
-        const dims = getOrientedDimensions(preset, orientation);
-        seeded[preset.id] = computeSyncedCropBox(
-          artwork.width,
-          artwork.height,
-          dims.aspectRatio,
-          focalPoint
-        );
+    onPrintStateChange((prev) => {
+      if (mode === 'per-ratio') {
+        const currentOrient = prev.orientation;
+        const orientState = prev.byOrientation[currentOrient];
+        const seeded: Partial<Record<PrintPreset['id'], CropBox>> = {};
+        for (const preset of PRINT_PRESETS) {
+          const dims = getOrientedDimensions(preset, currentOrient);
+          seeded[preset.id] = computeSyncedCropBox(
+            artwork.width,
+            artwork.height,
+            dims.aspectRatio,
+            orientState.focalPoint,
+            orientState.cropZoomFraction
+          );
+        }
+        return {
+          ...prev,
+          cropSyncMode: mode,
+          byOrientation: {
+            ...prev.byOrientation,
+            [currentOrient]: {
+              ...orientState,
+              customCrops: seeded,
+            },
+          },
+        };
       }
-      setCustomCrops(seeded);
-    }
-    setCropSyncMode(mode);
+      return { ...prev, cropSyncMode: mode };
+    });
     setCropVersion((v) => v + 1);
+  };
+
+  const setBgColor = (hex: string) => {
+    onPrintStateChange((prev) => ({ ...prev, bgColor: hex }));
   };
 
   const buildFilename = (preset: PrintPreset): string => {
@@ -759,6 +804,22 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
             <p className="text-center text-[11px] text-zinc-500 dark:text-zinc-400">
               Tip: Use 5 individual files if a combined ZIP exceeds Etsy&apos;s 20 MB per-file upload limit.
             </p>
+
+            {/* Quick Launch: Buyer-Facing Print Size Guide Graphic */}
+            <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => setIsSizeGuideOpen(true)}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-orange-500/40 bg-orange-500/10 px-4 py-2 text-xs font-semibold text-orange-700 transition hover:bg-orange-500/20 disabled:opacity-50 dark:text-orange-300"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Create Listing Size Guide Graphic
+              </button>
+              <p className="mt-1 text-center text-[10px] text-zinc-500 dark:text-zinc-400">
+                Builds an Etsy listing photo showing your 5 cropped prints &amp; step-down sizes
+              </p>
+            </div>
           </div>
         </div>
 
@@ -824,6 +885,20 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
           )}
         </div>
       </div>
+
+      {/* Consumer Print Size Guide Modal */}
+      {isSizeGuideOpen && (
+        <SizeGuideStudio
+          artwork={artwork}
+          printState={printState}
+          onOrientationChange={handleOrientationChange}
+          namingConfig={namingConfig}
+          config={sizeGuideConfig}
+          onConfigChange={onSizeGuideConfigChange}
+          variant="modal"
+          onClose={() => setIsSizeGuideOpen(false)}
+        />
+      )}
     </div>
   );
 };

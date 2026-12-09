@@ -40,26 +40,32 @@ function canvasToBlob(
 }
 
 /**
- * Computes the largest crop box matching `targetAspect` inside `imgWidth x imgHeight`,
- * centered on `focal` (default 0.5, 0.5) and clamped within the source image bounds.
+ * Computes a crop box matching `targetAspect` inside `imgWidth x imgHeight`,
+ * scaled by `cropFraction` (1 = largest fit, <1 = zoomed in), centered on `focal`
+ * (default 0.5, 0.5) and clamped cleanly within the source image bounds.
  */
 export function computeSyncedCropBox(
   imgWidth: number,
   imgHeight: number,
   targetAspect: number,
-  focal: FocalPoint = { x: 0.5, y: 0.5 }
+  focal: FocalPoint = { x: 0.5, y: 0.5 },
+  cropFraction = 1
 ): CropBox {
   const imgAspect = imgWidth / imgHeight;
-  let width: number;
-  let height: number;
+  let maxWidth: number;
+  let maxHeight: number;
 
   if (imgAspect > targetAspect) {
-    height = imgHeight;
-    width = height * targetAspect;
+    maxHeight = imgHeight;
+    maxWidth = maxHeight * targetAspect;
   } else {
-    width = imgWidth;
-    height = width / targetAspect;
+    maxWidth = imgWidth;
+    maxHeight = maxWidth / targetAspect;
   }
+
+  const clampedFraction = Math.max(0.05, Math.min(1, cropFraction));
+  const width = maxWidth * clampedFraction;
+  const height = maxHeight * clampedFraction;
 
   const centerX = focal.x * imgWidth;
   const centerY = focal.y * imgHeight;
