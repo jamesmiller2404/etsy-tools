@@ -18,6 +18,7 @@ import {
   BG_COLOR_SWATCHES,
   ETSY_DIGITAL_MAX_MB,
   getOrientedDimensions,
+  getOrientedPrintPreset,
   Orientation,
   PRINT_PRESETS,
   PrintPreset,
@@ -145,8 +146,8 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     [activePresetId]
   );
 
-  const activeDims = useMemo(
-    () => getOrientedDimensions(activePreset, orientation),
+  const activeOriented = useMemo(
+    () => getOrientedPrintPreset(activePreset, orientation),
     [activePreset, orientation]
   );
 
@@ -236,11 +237,11 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     if (isExporting) return;
     setIsExporting(true);
     setExportError(null);
-    const dims = getOrientedDimensions(preset, orientation);
+    const oriented = getOrientedPrintPreset(preset, orientation);
     setProgress({
       current: 1,
       total: 1,
-      label: `Rendering ${preset.label} (${dims.width}×${dims.height} @ 300 DPI)...`,
+      label: `Rendering ${oriented.label} (${oriented.width}×${oriented.height} @ 300 DPI)...`,
     });
 
     try {
@@ -253,7 +254,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         files: [
           {
             presetId: preset.id,
-            label: preset.label,
+            label: oriented.label,
             filename,
             width,
             height,
@@ -281,11 +282,11 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
       for (let i = 0; i < PRINT_PRESETS.length; i++) {
         const preset = PRINT_PRESETS[i];
-        const dims = getOrientedDimensions(preset, orientation);
+        const oriented = getOrientedPrintPreset(preset, orientation);
         setProgress({
           current: i + 1,
           total: PRINT_PRESETS.length + 1,
-          label: `Rendering ${preset.label} (${dims.width.toLocaleString()}×${dims.height.toLocaleString()} @ 300 DPI)...`,
+          label: `Rendering ${oriented.label} (${oriented.width.toLocaleString()}×${oriented.height.toLocaleString()} @ 300 DPI)...`,
         });
         await new Promise((r) => setTimeout(r, 30));
 
@@ -293,7 +294,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         zip.file(filename, blob, { compression: 'STORE' });
         summaries.push({
           presetId: preset.id,
-          label: preset.label,
+          label: oriented.label,
           filename,
           width,
           height,
@@ -342,11 +343,11 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
       for (let i = 0; i < PRINT_PRESETS.length; i++) {
         const preset = PRINT_PRESETS[i];
-        const dims = getOrientedDimensions(preset, orientation);
+        const oriented = getOrientedPrintPreset(preset, orientation);
         setProgress({
           current: i + 1,
           total: PRINT_PRESETS.length,
-          label: `Exporting ${i + 1}/5: ${preset.label} (${dims.width.toLocaleString()}×${dims.height.toLocaleString()})...`,
+          label: `Exporting ${i + 1}/5: ${oriented.label} (${oriented.width.toLocaleString()}×${oriented.height.toLocaleString()})...`,
         });
         await new Promise((r) => setTimeout(r, 30));
 
@@ -354,7 +355,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         triggerDownload(blob, filename);
         summaries.push({
           presetId: preset.id,
-          label: preset.label,
+          label: oriented.label,
           filename,
           width,
           height,
@@ -386,10 +387,10 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
   const lowResRatios = useMemo(() => {
     return PRINT_PRESETS.map((preset) => {
-      const dims = getOrientedDimensions(preset, orientation);
+      const oriented = getOrientedPrintPreset(preset, orientation);
       const crop = getCropForPreset(preset);
-      const quality = assessCropQuality(crop.width, crop.height, dims.width, dims.height, 300);
-      return { preset, dims, quality };
+      const quality = assessCropQuality(crop.width, crop.height, oriented.width, oriented.height, 300);
+      return { preset, oriented, quality };
     }).filter((item) => item.quality.severity === 'critical');
   }, [orientation, getCropForPreset]);
 
@@ -466,11 +467,11 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center rounded-md bg-orange-500/15 px-2 py-0.5 text-xs font-semibold text-orange-600 dark:text-orange-400">
-              Editing {activePreset.label}
+              Editing {activeOriented.label}
             </span>
             <span className="text-xs text-zinc-600 dark:text-zinc-400">
-              {activeDims.width.toLocaleString()} × {activeDims.height.toLocaleString()} px @ 300 DPI •{' '}
-              {activePreset.sizesSummary}
+              {activeOriented.width.toLocaleString()} × {activeOriented.height.toLocaleString()} px @ 300 DPI •{' '}
+              {activeOriented.sizesSummary}
             </span>
           </div>
           <span className="text-xs text-zinc-500 dark:text-zinc-400">
@@ -483,7 +484,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         {/* Cropper Stage */}
         <CropperEditor
           imageUrl={artwork.objectUrl}
-          aspectRatio={activeDims.aspectRatio}
+          aspectRatio={activeOriented.aspectRatio}
           presetKey={`${activePreset.id}-${orientation}-${cropSyncMode}-${cropVersion}`}
           initialCrop={activeInitialCrop}
           viewMode={1}
@@ -503,14 +504,14 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
             {PRINT_PRESETS.map((preset) => {
-              const dims = getOrientedDimensions(preset, orientation);
+              const oriented = getOrientedPrintPreset(preset, orientation);
               const crop = getCropForPreset(preset);
               const isActive = preset.id === activePresetId;
               const quality = assessCropQuality(
                 crop.width,
                 crop.height,
-                dims.width,
-                dims.height,
+                oriented.width,
+                oriented.height,
                 300
               );
 
@@ -529,15 +530,15 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                     <RatioPreviewThumb
                       artwork={artwork}
                       crop={crop}
-                      aspectRatio={dims.aspectRatio}
+                      aspectRatio={oriented.aspectRatio}
                       bgColor={bgColor}
                     />
                   </div>
                   <span className="mt-2 text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                    {preset.shortLabel}
+                    {oriented.shortLabel}
                   </span>
                   <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
-                    {dims.width}×{dims.height}
+                    {oriented.width}×{oriented.height}
                   </span>
                   <span
                     className={`mt-1 inline-flex rounded px-1.5 py-0.5 text-[10px] font-medium ${
@@ -709,7 +710,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                       : `${lowResRatios.length} of 5 print ratios require heavy upscaling (>2×)`}
                   </p>
                   <p className="mt-0.5 text-[11px] opacity-90">
-                    Affected: {lowResRatios.map((r) => r.preset.shortLabel).join(', ')}. Effective
+                    Affected: {lowResRatios.map((r) => r.oriented.shortLabel).join(', ')}. Effective
                     print sharpness drops below 150 DPI and may look blurry when printed large.
                   </p>
                 </div>
@@ -751,19 +752,19 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
           </h3>
           <div className="mt-2.5 divide-y divide-zinc-100 dark:divide-zinc-800">
             {PRINT_PRESETS.map((preset) => {
-              const dims = getOrientedDimensions(preset, orientation);
+              const oriented = getOrientedPrintPreset(preset, orientation);
               const exported = lastExportSummary?.files.find((f) => f.presetId === preset.id);
               return (
                 <div key={preset.id} className="flex items-center justify-between gap-2 py-2 text-xs">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
-                      <span>{preset.label}</span>
+                      <span>{oriented.label}</span>
                       <span className="text-[11px] font-normal text-zinc-500 dark:text-zinc-400">
-                        ({dims.width}×{dims.height})
+                        ({oriented.width}×{oriented.height})
                       </span>
                     </div>
                     <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {preset.sizesSummary}
+                      {oriented.sizesSummary}
                       {exported ? ` • ${formatBytes(exported.sizeBytes)}` : ''}
                     </div>
                   </div>
@@ -771,7 +772,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                     type="button"
                     disabled={isExporting}
                     onClick={() => handleDownloadSingle(preset)}
-                    title={`Download ${preset.label} only`}
+                    title={`Download ${oriented.label} only`}
                     className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                   >
                     <Download className="h-3 w-3" />

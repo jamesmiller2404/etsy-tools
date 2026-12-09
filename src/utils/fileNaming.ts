@@ -1,4 +1,9 @@
-import { ListingPreset, Orientation, PrintPreset } from '../config/presets';
+import {
+  getOrientedPrintPreset,
+  ListingPreset,
+  Orientation,
+  PrintPreset,
+} from '../config/presets';
 
 export type NamingPresetId = 'clean-short' | 'buyer-sizes' | 'catalog-sku' | 'seo-web';
 export type SeparatorStyle = '_' | '-' | ' ';
@@ -77,14 +82,6 @@ export const DEFAULT_NAMING_CONFIG: NamingConfig = {
   casing: 'keep',
   includeOrientation: true,
   includeDpi: true,
-};
-
-const BUYER_SIZE_TAGS: Record<PrintPreset['id'], string> = {
-  'ratio-2-3': 'up to 24x36',
-  'ratio-3-4': 'up to 18x24',
-  'ratio-4-5': 'up to 16x20',
-  'ratio-11-14': '11x14in',
-  'ratio-iso': 'A5 to A1',
 };
 
 export function loadSavedNamingPreferences(): Omit<NamingConfig, 'baseName'> {
@@ -294,14 +291,15 @@ function buildPrintFilenameDetailed(
   orientation: Orientation,
   ext: 'jpg' | 'png'
 ): BuildFilenameResult {
+  const oriented = getOrientedPrintPreset(preset, orientation);
   const sep = config.separator;
   const orientTag = config.includeOrientation ? (orientation === 'landscape' ? 'L' : 'P') : '';
   const dpiTag = config.includeDpi ? '300dpi' : '';
-  const ratioTag = config.casing === 'lower' ? preset.fileTag.toLowerCase() : preset.fileTag;
+  const ratioTag = config.casing === 'lower' ? oriented.fileTag.toLowerCase() : oriented.fileTag;
 
   if (config.preset === 'buyer-sizes') {
     const sizeTag = sanitizeSegment(
-      BUYER_SIZE_TAGS[preset.id],
+      oriented.buyerSizeTag,
       sep,
       config.casing === 'lower' ? 'lower' : 'keep',
       true
@@ -450,9 +448,10 @@ export function getPrintNamingPreview(
 
   let anyTruncated = zipRes.truncated;
   const files = presets.map((preset) => {
+    const oriented = getOrientedPrintPreset(preset, orientation);
     const res = buildPrintFilenameDetailed(config, preset, orientation, ext);
     if (res.truncated) anyTruncated = true;
-    return { id: preset.id, label: preset.shortLabel, filename: res.filename };
+    return { id: preset.id, label: oriented.shortLabel, filename: res.filename };
   });
 
   const maxInnerLength = files.reduce((max, f) => Math.max(max, f.filename.length), 0);

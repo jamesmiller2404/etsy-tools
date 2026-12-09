@@ -3,12 +3,18 @@ export type Orientation = 'portrait' | 'landscape';
 export interface PrintPreset {
   id: 'ratio-2-3' | 'ratio-3-4' | 'ratio-4-5' | 'ratio-11-14' | 'ratio-iso';
   label: string;
+  landscapeLabel: string;
   shortLabel: string;
+  landscapeShortLabel: string;
   fileTag: string;
+  landscapeFileTag: string;
   width: number;  // Portrait width in px at 300 DPI
   height: number; // Portrait height in px at 300 DPI
   dpi: number;
   sizesSummary: string;
+  landscapeSizesSummary: string;
+  buyerSizeTag: string;
+  landscapeBuyerSizeTag: string;
   compatibleSizes: string[];
 }
 
@@ -36,56 +42,86 @@ export const PRINT_PRESETS: PrintPreset[] = [
   {
     id: 'ratio-2-3',
     label: '2:3 Ratio',
+    landscapeLabel: '3:2 Ratio',
     shortLabel: '2:3',
+    landscapeShortLabel: '3:2',
     fileTag: '2x3',
+    landscapeFileTag: '3x2',
     width: 7200,
     height: 10800,
     dpi: 300,
     sizesSummary: 'Fits 4×6" to 24×36"',
+    landscapeSizesSummary: 'Fits 6×4" to 36×24"',
+    buyerSizeTag: 'up to 24x36',
+    landscapeBuyerSizeTag: 'up to 36x24',
     compatibleSizes: ['4×6"', '6×9"', '8×12"', '10×15"', '12×18"', '16×24"', '20×30"', '24×36"'],
   },
   {
     id: 'ratio-3-4',
     label: '3:4 Ratio',
+    landscapeLabel: '4:3 Ratio',
     shortLabel: '3:4',
+    landscapeShortLabel: '4:3',
     fileTag: '3x4',
+    landscapeFileTag: '4x3',
     width: 5400,
     height: 7200,
     dpi: 300,
     sizesSummary: 'Fits 6×8" to 18×24"',
+    landscapeSizesSummary: 'Fits 8×6" to 24×18"',
+    buyerSizeTag: 'up to 18x24',
+    landscapeBuyerSizeTag: 'up to 24x18',
     compatibleSizes: ['6×8"', '9×12"', '12×16"', '15×20"', '18×24"'],
   },
   {
     id: 'ratio-4-5',
     label: '4:5 Ratio',
+    landscapeLabel: '5:4 Ratio',
     shortLabel: '4:5',
+    landscapeShortLabel: '5:4',
     fileTag: '4x5',
+    landscapeFileTag: '5x4',
     width: 4800,
     height: 6000,
     dpi: 300,
     sizesSummary: 'Fits 4×5" to 16×20"',
+    landscapeSizesSummary: 'Fits 5×4" to 20×16"',
+    buyerSizeTag: 'up to 16x20',
+    landscapeBuyerSizeTag: 'up to 20x16',
     compatibleSizes: ['4×5"', '8×10"', '12×15"', '16×20"'],
   },
   {
     id: 'ratio-11-14',
     label: '11×14" Frame',
+    landscapeLabel: '14×11" Frame',
     shortLabel: '11×14"',
+    landscapeShortLabel: '14×11"',
     fileTag: '11x14',
+    landscapeFileTag: '14x11',
     width: 3300,
     height: 4200,
     dpi: 300,
     sizesSummary: 'Exact 11×14" frame',
+    landscapeSizesSummary: 'Exact 14×11" frame',
+    buyerSizeTag: '11x14in',
+    landscapeBuyerSizeTag: '14x11in',
     compatibleSizes: ['11×14"'],
   },
   {
     id: 'ratio-iso',
     label: 'ISO A-Series',
+    landscapeLabel: 'ISO A-Series',
     shortLabel: 'ISO A',
+    landscapeShortLabel: 'ISO A',
     fileTag: 'ISO',
+    landscapeFileTag: 'ISO',
     width: 7016,
     height: 9933,
     dpi: 300,
     sizesSummary: 'Fits A5 to A1',
+    landscapeSizesSummary: 'Fits A5 to A1 (Landscape)',
+    buyerSizeTag: 'A5 to A1',
+    landscapeBuyerSizeTag: 'A5 to A1',
     compatibleSizes: ['A5', 'A4', 'A3', 'A2', 'A1', '50×70 cm'],
   },
 ];
@@ -194,5 +230,39 @@ export function getOrientedDimensions(
     width,
     height,
     aspectRatio: width / height,
+  };
+}
+
+export interface OrientedPrintPreset {
+  id: PrintPreset['id'];
+  label: string;
+  shortLabel: string;
+  fileTag: string;
+  sizesSummary: string;
+  buyerSizeTag: string;
+  width: number;
+  height: number;
+  aspectRatio: number;
+  dpi: number;
+}
+
+export function getOrientedPrintPreset(
+  preset: PrintPreset,
+  orientation: Orientation
+): OrientedPrintPreset {
+  const isLandscape = orientation === 'landscape';
+  const width = isLandscape ? preset.height : preset.width;
+  const height = isLandscape ? preset.width : preset.height;
+  return {
+    id: preset.id,
+    label: isLandscape ? preset.landscapeLabel : preset.label,
+    shortLabel: isLandscape ? preset.landscapeShortLabel : preset.shortLabel,
+    fileTag: isLandscape ? preset.landscapeFileTag : preset.fileTag,
+    sizesSummary: isLandscape ? preset.landscapeSizesSummary : preset.sizesSummary,
+    buyerSizeTag: isLandscape ? preset.landscapeBuyerSizeTag : preset.buyerSizeTag,
+    width,
+    height,
+    aspectRatio: width / height,
+    dpi: preset.dpi,
   };
 }
