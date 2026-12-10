@@ -17,8 +17,9 @@ import {
 import { Orientation, PRINT_PRESETS, PrintPreset } from '../config/presets';
 import { getDefaultSizeGuideFooter } from '../config/settings';
 import { SharedPrintState, UploadedArtwork } from '../types/artwork';
-import { formatBytes, triggerDownload } from '../utils/exportImage';
+import { formatBytes } from '../utils/exportImage';
 import { formatSizeGuideFilename, NamingConfig } from '../utils/fileNaming';
+import { pickSaveFileTarget, writeToSaveFileTarget } from '../utils/fileSave';
 import {
   exportSizeGuideJpeg,
   getSizeGuideExportDimensions,
@@ -102,16 +103,20 @@ export const SizeGuideStudio: React.FC<SizeGuideStudioProps> = ({
 
   const handleDownload = async () => {
     if (isExporting) return;
-    setIsExporting(true);
     setError(null);
+
+    const saveTarget = await pickSaveFileTarget(previewFilename, 'image/jpeg');
+    if (saveTarget === 'cancelled') return;
+
+    setIsExporting(true);
     try {
       await new Promise((r) => setTimeout(r, 25));
       const blob = await exportSizeGuideJpeg(artwork, printState, config, {
         autoCompress1MB,
         printPresets,
       });
-      triggerDownload(blob, previewFilename);
-      setLastExport({ filename: previewFilename, sizeBytes: blob.size });
+      await writeToSaveFileTarget(saveTarget, blob);
+      setLastExport({ filename: saveTarget.filename, sizeBytes: blob.size });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to export Size Guide graphic.');
     } finally {

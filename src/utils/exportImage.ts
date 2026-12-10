@@ -17,7 +17,7 @@ export interface FocalPoint {
 export interface ExportJpegOptions {
   dpi?: number;
   maxSizeMB?: number;
-  bgColor?: string;
+  bgColor?: string | null;
 }
 
 export interface ExportUnderLimitOptions extends ExportJpegOptions {
@@ -101,7 +101,7 @@ export function renderCropToCanvas(
   crop: CropBox,
   targetWidth: number,
   targetHeight: number,
-  bgColor = '#FFFFFF'
+  bgColor: string | null = '#FFFFFF'
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = targetWidth;
@@ -110,9 +110,11 @@ export function renderCropToCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('2D context unavailable');
 
-  // Flatten transparent PNGs so Etsy doesn't render them black
-  ctx.fillStyle = bgColor;
-  ctx.fillRect(0, 0, targetWidth, targetHeight);
+  // Optionally flatten transparent pixels onto bgColor (pass null to preserve PNG transparency)
+  if (bgColor) {
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, targetWidth, targetHeight);
+  }
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';

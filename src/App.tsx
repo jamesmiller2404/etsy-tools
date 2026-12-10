@@ -25,6 +25,7 @@ import {
   UploadedArtwork,
 } from './types/artwork';
 import {
+  deriveProductTitleFromFilename,
   loadSavedNamingPreferences,
   NamingConfig,
   saveNamingPreferences,
@@ -43,10 +44,9 @@ export const App: React.FC = () => {
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
-  const [namingConfig, setNamingConfig] = useState<NamingConfig>(() => ({
-    baseName: 'artwork',
-    ...loadSavedNamingPreferences(),
-  }));
+  const [namingConfig, setNamingConfig] = useState<NamingConfig>(() =>
+    loadSavedNamingPreferences(settings.defaultShopName)
+  );
   const [printState, setPrintState] = useState<SharedPrintState>(() => ({
     ...createDefaultSharedPrintState('portrait', settings.defaultBgColor),
     cropSyncMode: settings.defaultCropSyncMode,
@@ -104,7 +104,7 @@ export const App: React.FC = () => {
     settingsRef.current = next;
     setSettings(next);
 
-    // Immediately propagate default branding/size guide changes to active SizeGuideConfig
+    // Immediately propagate default branding/size guide changes to active SizeGuideConfig & NamingConfig
     if (
       next.defaultShopName !== prev.defaultShopName ||
       next.defaultSizeGuideTheme !== prev.defaultSizeGuideTheme ||
@@ -120,6 +120,14 @@ export const App: React.FC = () => {
         aspect: next.defaultSizeGuideAspect,
         footerText: next.defaultSizeGuideFooterText,
       }));
+    }
+
+    if (next.defaultShopName !== prev.defaultShopName) {
+      setNamingConfig((nc) => {
+        const updated = { ...nc, shopName: next.defaultShopName };
+        saveNamingPreferences(updated);
+        return updated;
+      });
     }
 
     // Immediately propagate default bgColor / cropSyncMode changes to active printState
@@ -163,7 +171,7 @@ export const App: React.FC = () => {
     });
     setNamingConfig((prev) => ({
       ...prev,
-      baseName: next.baseName,
+      productTitle: deriveProductTitleFromFilename(next.name),
     }));
     setPrintState((prev) => ({
       ...createDefaultSharedPrintState(

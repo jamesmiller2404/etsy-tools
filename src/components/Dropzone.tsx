@@ -35,6 +35,40 @@ function detectAlphaCandidate(mimeType: string, filename: string): boolean {
   );
 }
 
+/**
+ * Inspects decoded pixels on a lightweight canvas to verify whether an alpha-capable
+ * image (PNG/WebP/GIF) actually contains any transparent or semi-transparent pixels.
+ */
+function detectActualTransparency(image: HTMLImageElement): boolean {
+  const natW = image.naturalWidth || image.width;
+  const natH = image.naturalHeight || image.height;
+  if (!natW || !natH) return false;
+
+  const maxEdge = 1024;
+  const scale = Math.min(1, maxEdge / Math.max(natW, natH));
+  const cw = Math.max(1, Math.round(natW * scale));
+  const ch = Math.max(1, Math.round(natH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return false;
+
+  ctx.clearRect(0, 0, cw, ch);
+  ctx.drawImage(image, 0, 0, cw, ch);
+
+  try {
+    const { data } = ctx.getImageData(0, 0, cw, ch);
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 255) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 const MAX_PREVIEW_EDGE = 1600;
 
 async function createPreviewProxy(
@@ -109,7 +143,8 @@ async function decodeArtworkFile(file: File): Promise<UploadedArtwork> {
       img.src = objectUrl;
     });
 
-    const hasAlphaChannel = detectAlphaCandidate(file.type, file.name);
+    const isAlphaCandidate = detectAlphaCandidate(file.type, file.name);
+    const hasAlphaChannel = isAlphaCandidate && detectActualTransparency(image);
     const [detectedDpi, proxy] = await Promise.all([
       readImageDpi(file),
       createPreviewProxy(image, objectUrl, hasAlphaChannel),

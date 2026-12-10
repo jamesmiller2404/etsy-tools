@@ -132,7 +132,7 @@ export const CropLightboxModal: React.FC<CropLightboxModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-zinc-950/95 text-zinc-100 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex flex-col bg-zinc-950/95 text-zinc-100 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={`Magnified crop preview: ${activeSlide.label}`}

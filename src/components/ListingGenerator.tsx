@@ -29,8 +29,8 @@ import {
   exportUnderSizeLimit,
   formatBytes,
   renderCropToCanvas,
-  triggerDownload,
 } from '../utils/exportImage';
+import { pickSaveFileTarget, writeToSaveFileTarget } from '../utils/fileSave';
 import {
   formatListingFilename,
   formatListingZipName,
@@ -233,14 +233,26 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
     bgColor,
   ]);
 
-  const buildFilename = (preset: ListingPreset): string => {
-    return formatListingFilename(namingConfig, preset);
+  const buildFilename = (preset: ListingPreset, index?: number): string => {
+    const resolvedIndex =
+      index !== undefined
+        ? index
+        : Math.max(
+            0,
+            LISTING_PRESETS.findIndex((p) => p.id === preset.id)
+          );
+    return formatListingFilename(namingConfig, preset, resolvedIndex);
   };
 
   const handleDownloadPreset = async (preset: ListingPreset) => {
     if (isExporting) return;
-    setIsExporting(true);
     setExportError(null);
+
+    const filename = buildFilename(preset);
+    const saveTarget = await pickSaveFileTarget(filename, 'image/jpeg');
+    if (saveTarget === 'cancelled') return;
+
+    setIsExporting(true);
     setExportProgress(`Compressing ${preset.label}...`);
 
     try {
@@ -260,11 +272,10 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
         }
       );
 
-      const filename = buildFilename(preset);
-      triggerDownload(blob, filename);
+      await writeToSaveFileTarget(saveTarget, blob);
       setLastExport({
         label: preset.label,
-        filename,
+        filename: saveTarget.filename,
         sizeBytes: blob.size,
         width: preset.width,
         height: preset.height,
@@ -281,8 +292,13 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
 
   const handleDownloadAllZip = async () => {
     if (isExporting) return;
-    setIsExporting(true);
     setExportError(null);
+
+    const zipFilename = formatListingZipName(namingConfig);
+    const saveTarget = await pickSaveFileTarget(zipFilename, 'application/zip');
+    if (saveTarget === 'cancelled') return;
+
+    setIsExporting(true);
 
     try {
       const zip = new JSZip();
@@ -306,7 +322,7 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
             format: 'jpeg',
           }
         );
-        zip.file(buildFilename(preset), blob, { compression: 'STORE' });
+        zip.file(buildFilename(preset, i), blob, { compression: 'STORE' });
       }
 
       // Also include the buyer-facing Print Size Guide graphic synced with Mode 1 crops
@@ -326,12 +342,11 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
       await new Promise((r) => setTimeout(r, 25));
       const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
 
-      const zipFilename = formatListingZipName(namingConfig);
-      triggerDownload(zipBlob, zipFilename);
+      await writeToSaveFileTarget(saveTarget, zipBlob);
 
       setLastExport({
         label: 'All Listing, Shop & Size Guide Assets (ZIP)',
-        filename: zipFilename,
+        filename: saveTarget.filename,
         sizeBytes: zipBlob.size,
         width: 0,
         height: 0,
@@ -360,14 +375,14 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
   );
 
   const previewSlides = useMemo<CropPreviewSlide[]>(() => {
-    return LISTING_PRESETS.map((preset) => {
+    return LISTING_PRESETS.map((preset, index) => {
       const crop = getCropForPreset(preset);
       const quality = assessCropQuality(crop.width, crop.height, preset.width, preset.height, 72);
       return {
         id: preset.id,
         shortLabel: preset.shortLabel,
         label: preset.label,
-        filename: formatListingFilename(namingConfig, preset),
+        filename: formatListingFilename(namingConfig, preset, index),
         subtitle: preset.description,
         targetWidth: preset.width,
         targetHeight: preset.height,
@@ -650,6 +665,7 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
           <div className="mt-4">
             <FileNamingPanel
               mode="listing"
+              layout="stacked"
               config={namingConfig}
               onChange={onNamingChange}
               activePresetId={activePresetId}

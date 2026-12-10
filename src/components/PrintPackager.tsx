@@ -2,21 +2,16 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import JSZip from 'jszip';
 import {
   AlertOctagon,
-  AlertTriangle,
-  Archive,
   CheckCircle2,
   Download,
-  FileDown,
+  Eye,
   Layers,
   Link2,
-  Loader2,
   RectangleHorizontal,
   RectangleVertical,
   Sliders,
-  Sparkles,
 } from 'lucide-react';
 import {
-  BG_COLOR_SWATCHES,
   ETSY_DIGITAL_MAX_MB,
   getOrientedDimensions,
   getOrientedPrintPreset,
@@ -32,8 +27,13 @@ import {
   extractFocalPoint,
   formatBytes,
   renderCropToCanvas,
-  triggerDownload,
 } from '../utils/exportImage';
+import {
+  pickSaveDirectoryTarget,
+  pickSaveFileTarget,
+  writeFileToDirectoryTarget,
+  writeToSaveFileTarget,
+} from '../utils/fileSave';
 import {
   formatPrintFilename,
   formatPrintZipName,
@@ -43,8 +43,7 @@ import { assessCropQuality } from '../utils/resolution';
 import { resolvePrintCrop, SizeGuideConfig } from '../utils/sizeGuideGenerator';
 import { CropLightboxModal, CropPreviewSlide } from './CropLightboxModal';
 import { CropperEditor } from './CropperEditor';
-import { FileNamingPanel } from './FileNamingPanel';
-import { SizeGuideStudio } from './SizeGuideStudio';
+import { PrintExportModal } from './PrintExportModal';
 
 interface PrintPackagerProps {
   artwork: UploadedArtwork;
@@ -149,17 +148,23 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
   );
   const [keepUnder20MB, setKeepUnder20MB] = useState(defaultKeepUnder20MB);
   const [exportFormat, setExportFormat] = useState<ExportFormat>(defaultPrintFormat);
+  const [flattenTransparency, setFlattenTransparency] = useState(false);
   const [cropVersion, setCropVersion] = useState(0);
-  const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [lightboxPresetId, setLightboxPresetId] = useState<string | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
+  const [exportingPresetId, setExportingPresetId] = useState<PrintPreset['id'] | null>(null);
+  const [downloadedSizes, setDownloadedSizes] = useState<
+    Partial<Record<PrintPreset['id'], number>>
+  >({});
   const [progress, setProgress] = useState<{ current: number; total: number; label: string } | null>(
     null
   );
   const [lastExportSummary, setLastExportSummary] = useState<{
     mode: 'zip' | 'individual' | 'single';
     totalZipBytes?: number;
+    folderName?: string;
     files: ExportedFileSummary[];
   } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -183,9 +188,16 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
   // Reset local export UI & cropper key when a brand-new artwork is uploaded
   useEffect(() => {
     setLastExportSummary(null);
+    setDownloadedSizes({});
     setExportError(null);
+    setFlattenTransparency(false);
     setCropVersion((v) => v + 1);
   }, [artwork]);
+
+  // Clear stale file-size badges when export settings change
+  useEffect(() => {
+    setDownloadedSizes({});
+  }, [exportFormat, keepUnder20MB, flattenTransparency, bgColor, orientation, targetDpi]);
 
   const activePreset = useMemo(
     () => effectivePresets.find((p) => p.id === activePresetId) ?? effectivePresets[0],
@@ -301,24 +313,36 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     onPrintStateChange((prev) => ({ ...prev, bgColor: hex }));
   };
 
-  const buildFilename = (preset: PrintPreset): string => {
+  const buildFilename = (preset: PrintPreset, index?: number): string => {
     const ext = exportFormat === 'png' ? 'png' : 'jpg';
-    return formatPrintFilename(namingConfig, preset, orientation, ext);
+    const resolvedIndex =
+      index !== undefined
+        ? index
+        : Math.max(
+            0,
+            effectivePresets.findIndex((p) => p.id === preset.id)
+          );
+    return formatPrintFilename(namingConfig, preset, orientation, ext, resolvedIndex);
   };
 
-  const renderPresetBlob = async (preset: PrintPreset): Promise<{ blob: Blob; filename: string; width: number; height: number }> => {
+  const renderPresetBlob = async (
+    preset: PrintPreset,
+    index?: number
+  ): Promise<{ blob: Blob; filename: string; width: number; height: number }> => {
     const dims = getOrientedDimensions(preset, orientation);
     const crop = getCropForPreset(preset);
+    const effectiveBgColor =
+      artwork.hasAlphaChannel && !flattenTransparency ? null : bgColor;
     const blob = await exportUnderSizeLimit(artwork.image, crop, dims.width, dims.height, {
       dpi: preset.dpi,
       maxSizeMB: ETSY_DIGITAL_MAX_MB,
-      bgColor,
+      bgColor: effectiveBgColor,
       enforceLimit: exportFormat === 'jpeg' && keepUnder20MB,
       format: exportFormat,
     });
     return {
       blob,
-      filename: buildFilename(preset),
+      filename: buildFilename(preset, index),
       width: dims.width,
       height: dims.height,
     };
@@ -326,8 +350,15 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
   const handleDownloadSingle = async (preset: PrintPreset) => {
     if (isExporting) return;
-    setIsExporting(true);
     setExportError(null);
+
+    const suggestedName = buildFilename(preset);
+    const mimeType = exportFormat === 'png' ? 'image/png' : 'image/jpeg';
+    const saveTarget = await pickSaveFileTarget(suggestedName, mimeType);
+    if (saveTarget === 'cancelled') return;
+
+    setIsExporting(true);
+    setExportingPresetId(preset.id);
     const oriented = getOrientedPrintPreset(preset, orientation);
     setProgress({
       current: 1,
@@ -338,15 +369,16 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     try {
       // Yield to paint progress UI before heavy 7200x10800 canvas work
       await new Promise((r) => setTimeout(r, 30));
-      const { blob, filename, width, height } = await renderPresetBlob(preset);
-      triggerDownload(blob, filename);
+      const { blob, width, height } = await renderPresetBlob(preset);
+      await writeToSaveFileTarget(saveTarget, blob);
+      setDownloadedSizes((prev) => ({ ...prev, [preset.id]: blob.size }));
       setLastExportSummary({
         mode: 'single',
         files: [
           {
             presetId: preset.id,
             label: oriented.label,
-            filename,
+            filename: saveTarget.filename,
             width,
             height,
             sizeBytes: blob.size,
@@ -358,14 +390,20 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
       setExportError(err instanceof Error ? err.message : 'Export failed.');
     } finally {
       setIsExporting(false);
+      setExportingPresetId(null);
       setProgress(null);
     }
   };
 
   const handleDownloadZip = async () => {
     if (isExporting) return;
-    setIsExporting(true);
     setExportError(null);
+
+    const zipFilename = formatPrintZipName(namingConfig, orientation, targetDpi);
+    const saveTarget = await pickSaveFileTarget(zipFilename, 'application/zip');
+    if (saveTarget === 'cancelled') return;
+
+    setIsExporting(true);
 
     try {
       const zip = new JSZip();
@@ -381,7 +419,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         });
         await new Promise((r) => setTimeout(r, 30));
 
-        const { blob, filename, width, height } = await renderPresetBlob(preset);
+        const { blob, filename, width, height } = await renderPresetBlob(preset, i);
         zip.file(filename, blob, { compression: 'STORE' });
         summaries.push({
           presetId: preset.id,
@@ -406,8 +444,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         compression: 'STORE',
       });
 
-      const zipFilename = formatPrintZipName(namingConfig, orientation, targetDpi);
-      triggerDownload(zipBlob, zipFilename);
+      await writeToSaveFileTarget(saveTarget, zipBlob);
 
       setLastExportSummary({
         mode: 'zip',
@@ -426,14 +463,19 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
   const handleDownloadIndividual = async () => {
     if (isExporting) return;
-    setIsExporting(true);
     setExportError(null);
+
+    const dirTarget = await pickSaveDirectoryTarget();
+    if (dirTarget === 'cancelled') return;
+
+    setIsExporting(true);
 
     try {
       const summaries: ExportedFileSummary[] = [];
 
       for (let i = 0; i < effectivePresets.length; i++) {
         const preset = effectivePresets[i];
+        setExportingPresetId(preset.id);
         const oriented = getOrientedPrintPreset(preset, orientation);
         setProgress({
           current: i + 1,
@@ -442,8 +484,9 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         });
         await new Promise((r) => setTimeout(r, 30));
 
-        const { blob, filename, width, height } = await renderPresetBlob(preset);
-        triggerDownload(blob, filename);
+        const { blob, filename, width, height } = await renderPresetBlob(preset, i);
+        await writeFileToDirectoryTarget(dirTarget, filename, blob);
+        setDownloadedSizes((prev) => ({ ...prev, [preset.id]: blob.size }));
         summaries.push({
           presetId: preset.id,
           label: oriented.label,
@@ -454,27 +497,25 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
           underLimit: blob.size <= ETSY_DIGITAL_MAX_MB * 1024 * 1024,
         });
 
-        // Short stagger so browsers allow all sequential downloads
-        if (i < effectivePresets.length - 1) {
+        // Short stagger only when falling back to sequential browser downloads
+        if (dirTarget.kind === 'fallback' && i < effectivePresets.length - 1) {
           await new Promise((r) => setTimeout(r, 260));
         }
       }
 
       setLastExportSummary({
         mode: 'individual',
+        folderName: dirTarget.kind === 'handle' ? dirTarget.folderName : undefined,
         files: summaries,
       });
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Failed exporting individual files.');
     } finally {
       setIsExporting(false);
+      setExportingPresetId(null);
       setProgress(null);
     }
   };
-
-  const progressPercent = progress
-    ? Math.round((progress.current / Math.max(1, progress.total)) * 100)
-    : 0;
 
   const lowResRatios = useMemo(() => {
     return effectivePresets
@@ -496,7 +537,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
 
   const previewSlides = useMemo<CropPreviewSlide[]>(() => {
     const ext = exportFormat === 'png' ? 'png' : 'jpg';
-    return effectivePresets.map((preset) => {
+    return effectivePresets.map((preset, index) => {
       const oriented = getOrientedPrintPreset(preset, orientation);
       const crop = getCropForPreset(preset);
       const quality = assessCropQuality(
@@ -511,7 +552,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         id: preset.id,
         shortLabel: oriented.shortLabel,
         label: oriented.label,
-        filename: formatPrintFilename(namingConfig, preset, orientation, ext),
+        filename: formatPrintFilename(namingConfig, preset, orientation, ext, index),
         subtitle: oriented.sizesSummary,
         targetWidth: oriented.width,
         targetHeight: oriented.height,
@@ -708,146 +749,16 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         </div>
       </div>
 
-      {/* Right Column: Print Package Settings & Export Actions */}
+      {/* Right Column: Clean Actions & Export Launch */}
       <div className="space-y-4 lg:col-span-4">
         <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-50">
-            {targetDpi} DPI Print Package Export
+            {targetDpi} DPI Print Package
           </h2>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            Exports {ratioCount === 1 ? '1 print ratio' : `all ${ratioCount} enabled wall art ratios`}{' '}
-            with binary-patched {targetDpi} DPI metadata.
+            Inspect your cropped ratios and open Export when ready to configure file naming, format,
+            and downloads.
           </p>
-
-          {/* Shared File Naming & Organization Panel */}
-          <div className="mt-4">
-            <FileNamingPanel
-              mode="print"
-              config={namingConfig}
-              onChange={onNamingChange}
-              orientation={orientation}
-              printExt={exportFormat === 'png' ? 'png' : 'jpg'}
-              activePresetId={activePreset.id}
-              printPresets={effectivePresets}
-              targetDpi={targetDpi}
-              onOpenCropPreview={(id) => setLightboxPresetId(id ?? activePreset.id)}
-            />
-          </div>
-
-          {/* Output Format */}
-          <div className="mt-4">
-            <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              File Format ({targetDpi} DPI)
-            </span>
-            <div className="mt-1.5 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setExportFormat('jpeg')}
-                className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
-                  exportFormat === 'jpeg'
-                    ? 'border-orange-500 bg-orange-50/70 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300'
-                    : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800'
-                }`}
-              >
-                <div className="font-semibold">JPEG ({targetDpi} DPI)</div>
-                <div className="mt-0.5 text-[10px] opacity-80">Best for Etsy 20 MB cap</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => setExportFormat('png')}
-                className={`rounded-lg border px-3 py-2 text-left text-xs transition ${
-                  exportFormat === 'png'
-                    ? 'border-orange-500 bg-orange-50/70 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300'
-                    : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800'
-                }`}
-              >
-                <div className="font-semibold">PNG ({targetDpi} DPI)</div>
-                <div className="mt-0.5 text-[10px] opacity-80">Lossless (larger files)</div>
-              </button>
-            </div>
-          </div>
-
-          {/* Etsy 20 MB Cap Toggle */}
-          <div className="mt-4 rounded-lg border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950/70">
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                checked={exportFormat === 'jpeg' && keepUnder20MB}
-                disabled={exportFormat === 'png'}
-                onChange={(e) => setKeepUnder20MB(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-zinc-300 accent-orange-600 disabled:opacity-50"
-              />
-              <div>
-                <span className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                  Keep each file under 20 MB (Etsy Limit)
-                </span>
-                <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {exportFormat === 'png'
-                    ? 'Lossless PNG ignores JPEG compression cap. Switch to JPEG to enforce < 20 MB.'
-                    : `Automatically binary-searches JPEG quality so every ${targetDpi} DPI print stays safely under 20 MB.`}
-                </span>
-              </div>
-            </label>
-          </div>
-
-          {/* Transparency Flatten Color */}
-          {artwork.hasAlphaChannel && (
-            <div className="mt-4">
-              <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                Paper / Background Flatten Color
-              </span>
-              <div className="mt-1.5 flex items-center gap-2">
-                {BG_COLOR_SWATCHES.slice(0, 4).map((swatch) => (
-                  <button
-                    key={swatch.hex}
-                    type="button"
-                    title={swatch.name}
-                    onClick={() => setBgColor(swatch.hex)}
-                    className={`h-6 w-6 rounded-md border transition ${
-                      bgColor.toUpperCase() === swatch.hex
-                        ? 'scale-110 border-orange-500 ring-2 ring-orange-500/30'
-                        : 'border-zinc-300 dark:border-zinc-600'
-                    }`}
-                    style={{ backgroundColor: swatch.hex }}
-                  />
-                ))}
-                <input
-                  type="color"
-                  value={bgColor}
-                  onChange={(e) => setBgColor(e.target.value)}
-                  className="h-7 w-9 cursor-pointer rounded border border-zinc-300 bg-transparent p-0.5 dark:border-zinc-700"
-                />
-                <span className="font-mono text-[11px] uppercase text-zinc-500 dark:text-zinc-400">
-                  {bgColor}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Export Progress Bar */}
-          {progress && (
-            <div className="mt-4 rounded-lg border border-orange-500/30 bg-orange-50/70 p-3 dark:bg-orange-500/10">
-              <div className="flex items-center justify-between text-xs font-medium text-orange-800 dark:text-orange-300">
-                <span className="flex items-center gap-1.5 truncate">
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                  {progress.label}
-                </span>
-                <span className="ml-2 shrink-0">{progressPercent}%</span>
-              </div>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-orange-200 dark:bg-orange-950">
-                <div
-                  className="h-full rounded-full bg-orange-500 transition-all duration-200"
-                  style={{ width: `${progressPercent}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          {exportError && (
-            <div className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
-              {exportError}
-            </div>
-          )}
 
           {/* Low-Resolution Export Quality Warning */}
           {lowResRatios.length > 0 && (
@@ -873,134 +784,86 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
             </div>
           )}
 
-          {/* Primary Export Buttons */}
+          {/* Primary Actions */}
           <div className="mt-5 space-y-2.5">
             <button
               type="button"
-              disabled={isExporting}
-              onClick={handleDownloadZip}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-60"
+              onClick={() => setIsExportModalOpen(true)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-orange-500"
             >
-              <Archive className="h-4 w-4" />
-              {ratioCount === 1
-                ? 'Download Active Ratio as ZIP'
-                : `Download All ${ratioCount} Ratios as ZIP`}
+              <Download className="h-4 w-4" />
+              Export Print Package
             </button>
+            <p className="text-center text-[11px] text-zinc-500 dark:text-zinc-400">
+              {exportFormat.toUpperCase()}
+              {exportFormat === 'jpeg' && keepUnder20MB ? ' • < 20 MB cap' : ''} • {ratioCount}{' '}
+              {ratioCount === 1 ? 'ratio' : 'ratios'} @ {targetDpi} DPI
+            </p>
 
             <button
               type="button"
-              disabled={isExporting}
-              onClick={handleDownloadIndividual}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
+              onClick={() => setLightboxPresetId(activePreset.id)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
             >
-              <FileDown className="h-4 w-4 text-orange-500" />
-              Download {ratioCount} Individual {ratioCount === 1 ? 'File' : 'Files'}
+              <Eye className="h-3.5 w-3.5 text-orange-500" />
+              Proof View (Inspect Cropped Prints)
             </button>
-            <p className="text-center text-[11px] text-zinc-500 dark:text-zinc-400">
-              {ratioCount > 5
-                ? 'Tip: Etsy allows up to 5 files per digital listing — upload as a ZIP (or toggle ratios in Settings).'
-                : "Tip: Use individual files if a combined ZIP exceeds Etsy's 20 MB per-file upload limit."}
-            </p>
-
-            {/* Quick Launch: Buyer-Facing Print Size Guide Graphic */}
-            <div className="border-t border-zinc-200 pt-3 dark:border-zinc-800">
-              <button
-                type="button"
-                disabled={isExporting}
-                onClick={() => setIsSizeGuideOpen(true)}
-                className="flex w-full items-center justify-center gap-2 rounded-xl border border-orange-500/40 bg-orange-500/10 px-4 py-2 text-xs font-semibold text-orange-700 transition hover:bg-orange-500/20 disabled:opacity-50 dark:text-orange-300"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Create Listing Size Guide Graphic
-              </button>
-              <p className="mt-1 text-center text-[10px] text-zinc-500 dark:text-zinc-400">
-                Builds an Etsy listing photo showing your {ratioCount} cropped{' '}
-                {ratioCount === 1 ? 'print' : 'prints'} &amp; step-down sizes
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Preset Breakdown + Individual Download Shortcuts */}
-        <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            Included Print Specs ({orientation})
-          </h3>
-          <div className="mt-2.5 divide-y divide-zinc-100 dark:divide-zinc-800">
-            {effectivePresets.map((preset) => {
-              const oriented = getOrientedPrintPreset(preset, orientation);
-              const exported = lastExportSummary?.files.find((f) => f.presetId === preset.id);
-              return (
-                <div key={preset.id} className="flex items-center justify-between gap-2 py-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
-                      <span>{oriented.label}</span>
-                      <span className="text-[11px] font-normal text-zinc-500 dark:text-zinc-400">
-                        ({oriented.width}×{oriented.height})
-                      </span>
-                    </div>
-                    <div className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
-                      {oriented.sizesSummary}
-                      {exported ? ` • ${formatBytes(exported.sizeBytes)}` : ''}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isExporting}
-                    onClick={() => handleDownloadSingle(preset)}
-                    title={`Download ${oriented.label} only`}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                  >
-                    <Download className="h-3 w-3" />
-                    Save
-                  </button>
-                </div>
-              );
-            })}
           </div>
 
           {lastExportSummary && (
-            <div className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-50/70 p-2.5 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
+            <div className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
               <div className="flex items-center gap-1.5 font-semibold">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {lastExportSummary.mode === 'zip'
-                    ? `ZIP Ready (${formatBytes(lastExportSummary.totalZipBytes ?? 0)})`
+                    ? `Last ZIP Ready (${formatBytes(lastExportSummary.totalZipBytes ?? 0)})`
                     : `Exported ${lastExportSummary.files.length} file${lastExportSummary.files.length > 1 ? 's' : ''} @ ${targetDpi} DPI`}
                 </span>
               </div>
-              {lastExportSummary.mode === 'zip' &&
-                (lastExportSummary.totalZipBytes ?? 0) > ETSY_DIGITAL_MAX_MB * 1024 * 1024 && (
-                  <p className="mt-1 flex items-start gap-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      Combined ZIP is over 20 MB. Upload using &ldquo;Download {ratioCount} Individual{' '}
-                      {ratioCount === 1 ? 'File' : 'Files'}&rdquo; instead — Etsy allows up to 5
-                      separate 20 MB files per digital listing!
-                    </span>
-                  </p>
-                )}
             </div>
           )}
         </div>
       </div>
 
-      {/* Consumer Print Size Guide Modal */}
-      {isSizeGuideOpen && (
-        <SizeGuideStudio
-          artwork={artwork}
-          printState={printState}
-          onOrientationChange={handleOrientationChange}
-          namingConfig={namingConfig}
-          config={sizeGuideConfig}
-          onConfigChange={onSizeGuideConfigChange}
-          printPresets={effectivePresets}
-          targetDpi={targetDpi}
-          defaultAutoCompress1MB={defaultAutoCompress1MB}
-          variant="modal"
-          onClose={() => setIsSizeGuideOpen(false)}
-        />
-      )}
+      {/* Tabbed Print Package Export Modal */}
+      <PrintExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        suspendEscape={lightboxPresetId !== null}
+        artwork={artwork}
+        printState={printState}
+        onOrientationChange={handleOrientationChange}
+        sizeGuideConfig={sizeGuideConfig}
+        onSizeGuideConfigChange={onSizeGuideConfigChange}
+        defaultAutoCompress1MB={defaultAutoCompress1MB}
+        ratioCount={ratioCount}
+        orientation={orientation}
+        targetDpi={targetDpi}
+        namingConfig={namingConfig}
+        onNamingChange={onNamingChange}
+        activePresetId={activePreset.id}
+        printPresets={effectivePresets}
+        onOpenCropPreview={(id) => setLightboxPresetId(id ?? activePreset.id)}
+        exportFormat={exportFormat}
+        onExportFormatChange={setExportFormat}
+        keepUnder20MB={keepUnder20MB}
+        onKeepUnder20MBChange={setKeepUnder20MB}
+        hasAlphaChannel={artwork.hasAlphaChannel}
+        flattenTransparency={flattenTransparency}
+        onFlattenTransparencyChange={setFlattenTransparency}
+        bgColor={bgColor}
+        onBgColorChange={setBgColor}
+        lowResShortLabels={lowResRatios.map((r) => r.oriented.shortLabel)}
+        isExporting={isExporting}
+        exportingPresetId={exportingPresetId}
+        downloadedSizes={downloadedSizes}
+        progress={progress}
+        exportError={exportError}
+        lastExportSummary={lastExportSummary}
+        onDownloadZip={handleDownloadZip}
+        onDownloadIndividual={handleDownloadIndividual}
+        onDownloadSingle={handleDownloadSingle}
+      />
 
       {/* Magnified Full-Screen Crop Proof View Modal */}
       <CropLightboxModal
