@@ -14,13 +14,14 @@ import {
 import { UploadedArtwork } from '../types/artwork';
 import { readImageDpi } from '../utils/dpi';
 import { formatBytes, sanitizeBaseName } from '../utils/exportImage';
-import { assessArtworkResolution } from '../utils/resolution';
+import { assessArtworkResolution, ResolutionTarget } from '../utils/resolution';
 
 interface DropzoneProps {
   artwork: UploadedArtwork | null;
   onArtworkLoad: (artwork: UploadedArtwork) => void;
   onArtworkClear: () => void;
   compact?: boolean;
+  resolutionTarget?: ResolutionTarget;
 }
 
 function detectAlphaCandidate(mimeType: string, filename: string): boolean {
@@ -221,6 +222,7 @@ export const Dropzone: React.FC<DropzoneProps> = ({
   onArtworkLoad,
   onArtworkClear,
   compact = false,
+  resolutionTarget,
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -291,8 +293,13 @@ export const Dropzone: React.FC<DropzoneProps> = ({
     }
   };
 
+  const targetDpi = resolutionTarget?.targetDpi ?? 300;
+  const targetLabel = resolutionTarget?.label ?? '24×36"';
+  const targetShortPx = resolutionTarget?.shortPx ?? 7200;
+  const targetLongPx = resolutionTarget?.longPx ?? 10800;
+
   const resolution = artwork
-    ? assessArtworkResolution(artwork.width, artwork.height)
+    ? assessArtworkResolution(artwork.width, artwork.height, resolutionTarget)
     : null;
 
   if (compact && artwork && resolution) {
@@ -333,7 +340,7 @@ export const Dropzone: React.FC<DropzoneProps> = ({
                   <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
                     {artwork.detectedDpi
                       ? `${artwork.detectedDpi} DPI source`
-                      : 'No DPI tag (exports 300 DPI)'}
+                      : `No DPI tag (exports ${targetDpi} DPI)`}
                   </span>
                   <span className="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
                     {formatBytes(artwork.sizeBytes)}
@@ -454,7 +461,7 @@ export const Dropzone: React.FC<DropzoneProps> = ({
         </h2>
         <p className="mt-2 max-w-md text-sm text-zinc-600 dark:text-zinc-400">
           Drag & drop a PNG, JPEG, or WebP file, click to browse, or paste from clipboard. Load once
-          and use across both <strong>300 DPI Print Packager</strong> and{' '}
+          and use across both <strong>{targetDpi} DPI Print Packager</strong> and{' '}
           <strong>Listing Image Generator</strong>.
         </p>
 
@@ -482,7 +489,8 @@ export const Dropzone: React.FC<DropzoneProps> = ({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <FileImage className="h-3.5 w-3.5 text-orange-500" />
-            Recommended for 24×36" @ 300 DPI: 7200×10800 px
+            Target {targetLabel} @ {targetDpi} DPI: {targetShortPx.toLocaleString()}×
+            {targetLongPx.toLocaleString()} px
           </span>
         </div>
 

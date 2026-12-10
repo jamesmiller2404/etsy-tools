@@ -59,6 +59,7 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
   const baseRatioRef = useRef<number | null>(null);
   const isApplyingExternalRef = useRef(false);
   const isSnappingRef = useRef(false);
+  const isReadyRef = useRef(false);
   const rafIdRef = useRef<number | null>(null);
   const lastEmittedRef = useRef<CropBox | null>(null);
 
@@ -319,23 +320,206 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
     }
   };
 
-  // Initialize / destroy Cropper when imageUrl or viewMode changes
-  useEffect(() => {
-    const imgEl = imgRef.current;
-    if (!imgEl) return;
-    lastEmittedRef.current = null;
-    baseRatioRef.current = null;
+  const clearInteractionState = () => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
     activeActionRef.current = null;
     virtualBoxRef.current = null;
     lastObservedBoxRef.current = null;
     setSnapGuides({});
+  };
+
+  /**
+   * Fits and dead-centers the image canvas inside the stage container at 100% zoom.
+   * Must be called while the crop box is cleared (or smaller than the target canvas)
+   * so viewMode=1 never prevents the canvas from shrinking/recentering.
+   */
+  const fitCanvasCentered = (cropper: Cropper): Cropper.CanvasData | null => {
+    const container = cropper.getContainerData();
+    const imgData = cropper.getImageData();
+    const natW = imgData.naturalWidth;
+    const natH = imgData.naturalHeight;
+    if (!natW || !natH || !container.width || !container.height) return null;
+
+    const imgAspect = natW / natH;
+    const containerAspect = container.width / container.height;
+    let targetW: number;
+    let targetH: number;
+    if (imgAspect > containerAspect) {
+      targetW = container.width;
+      targetH = container.width / imgAspect;
+    } else {
+      targetH = container.height;
+      targetW = container.height * imgAspect;
+    }
+
+    cropper.setCanvasData({
+      left: (container.width - targetW) / 2,
+      top: (container.height - targetH) / 2,
+      width: targetW,
+      height: targetH,
+    });
+
+    const settledCanvas = cropper.getCanvasData();
+    const settledImg = cropper.getImageData();
+    if (settledImg.naturalWidth > 0 && settledImg.width > 0) {
+      baseRatioRef.current = settledImg.width / settledImg.naturalWidth;
+    }
+    setZoomPercent(100);
+    return settledCanvas;
+  };
+
+  /**
+   * Reliably resets canvas zoom/pan to 100% centered and applies an aspect-locked
+   * crop box centered to sub-pixel precision inside the image bounds.
+   */
+  const applyCenteredCropBox = (cropper: Cropper, fillFraction: number) => {
+    clearInteractionState();
+    isApplyingExternalRef.current = true;
+    try {
+      const ar = aspectRatioRef.current;
+      // Reset internal transforms and clear the crop box first so viewMode=1 never
+      // blocks shrinking/centering the canvas when coming from a zoomed-in state.
+      cropper.reset();
+      cropper.clear();
+
+      const canvas = fitCanvasCentered(cropper);
+      cropper.crop();
+      cropper.setAspectRatio(ar);
+
+      const liveCanvas = cropper.getCanvasData();
+      const targetCanvas = canvas && liveCanvas.width > 0 ? liveCanvas : canvas;
+      if (!targetCanvas || targetCanvas.width <= 0 || targetCanvas.height <= 0) return;
+
+      const frac = Math.max(0.1, Math.min(1, fillFraction));
+      let boxW: number;
+      let boxH: number;
+      if (targetCanvas.width / targetCanvas.height > ar) {
+        boxH = targetCanvas.height * frac;
+        boxW = boxH * ar;
+      } else {
+        boxW = targetCanvas.width * frac;
+        boxH = boxW / ar;
+      }
+
+      if (boxW > targetCanvas.width) {
+        boxW = targetCanvas.width;
+        boxH = boxW / ar;
+      }
+      if (boxH > targetCanvas.height) {
+        boxH = targetCanvas.height;
+        boxW = boxH * ar;
+      }
+
+      // Pass 1: place crop box centered on canvas
+      cropper.setCropBoxData({
+        left: targetCanvas.left + (targetCanvas.width - boxW) / 2,
+        top: targetCanvas.top + (targetCanvas.height - boxH) / 2,
+        width: boxW,
+        height: boxH,
+      });
+
+      // Pass 2: verify settled dimensions are dead-center after Cropper aspect rounding
+      const settledCanvas = cropper.getCanvasData();
+      const settledBox = cropper.getCropBoxData();
+      const exactLeft = settledCanvas.left + (settledCanvas.width - settledBox.width) / 2;
+      const exactTop = settledCanvas.top + (settledCanvas.height - settledBox.height) / 2;
+      if (
+        Math.abs(settledBox.left - exactLeft) > 0.05 ||
+        Math.abs(settledBox.top - exactTop) > 0.05
+      ) {
+        cropper.setCropBoxData({
+          left: exactLeft,
+          top: exactTop,
+          width: settledBox.width,
+          height: settledBox.height,
+        });
+      }
+    } finally {
+      isApplyingExternalRef.current = false;
+    }
+
+    emitCrop(cropper, true);
+  };
+
+  /**
+   * Restores a saved CropBox onto a freshly centered 100% canvas so switching presets
+   * or orientations never inherits stale zoom/pan drift.
+   */
+  const applySavedCropCleanly = (cropper: Cropper, saved: CropBox | null | undefined) => {
+    if (!saved || saved.width <= 0 || saved.height <= 0) {
+      applyCenteredCropBox(cropper, 1);
+      return;
+    }
+
+    clearInteractionState();
+    isApplyingExternalRef.current = true;
+    try {
+      const ar = aspectRatioRef.current;
+      cropper.clear();
+      const canvas = fitCanvasCentered(cropper);
+      cropper.crop();
+      cropper.setAspectRatio(ar);
+
+      const imgData = cropper.getImageData();
+      const natW = imgData.naturalWidth;
+      const natH = imgData.naturalHeight;
+      const preview = toPreviewData(saved);
+
+      const liveCanvas = cropper.getCanvasData();
+      const isInBounds =
+        natW > 0 &&
+        natH > 0 &&
+        preview.x >= -0.5 &&
+        preview.y >= -0.5 &&
+        preview.x + preview.width <= natW + 0.5 &&
+        preview.y + preview.height <= natH + 0.5;
+
+      if (canvas && liveCanvas.width > 0 && isInBounds) {
+        const ratio = liveCanvas.width / natW;
+        const boxW = Math.min(liveCanvas.width, preview.width * ratio);
+        const boxH = Math.min(liveCanvas.height, preview.height * ratio);
+        const boxLeft = Math.max(
+          liveCanvas.left,
+          Math.min(liveCanvas.left + liveCanvas.width - boxW, liveCanvas.left + preview.x * ratio)
+        );
+        const boxTop = Math.max(
+          liveCanvas.top,
+          Math.min(liveCanvas.top + liveCanvas.height - boxH, liveCanvas.top + preview.y * ratio)
+        );
+        cropper.setCropBoxData({
+          left: boxLeft,
+          top: boxTop,
+          width: boxW,
+          height: boxH,
+        });
+      } else {
+        cropper.setData(preview);
+      }
+    } finally {
+      isApplyingExternalRef.current = false;
+    }
+
+    emitCrop(cropper, true);
+  };
+
+  // Initialize / destroy Cropper when imageUrl or viewMode changes
+  useEffect(() => {
+    const imgEl = imgRef.current;
+    if (!imgEl) return;
+    isReadyRef.current = false;
+    lastEmittedRef.current = null;
+    baseRatioRef.current = null;
+    clearInteractionState();
     setZoomPercent(100);
 
     const cropper = new Cropper(imgEl, {
       aspectRatio: aspectRatioRef.current,
       viewMode,
       dragMode: 'move',
-      autoCropArea: 0.92,
+      autoCropArea: 1,
       restore: false,
       guides: true,
       center: true,
@@ -346,17 +530,8 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
       background: false,
       responsive: true,
       ready() {
-        const imgData = cropper.getImageData();
-        if (imgData.naturalWidth > 0 && imgData.width > 0) {
-          baseRatioRef.current = imgData.width / imgData.naturalWidth;
-        }
-        const saved = initialCropRef.current;
-        if (saved && saved.width > 0 && saved.height > 0) {
-          isApplyingExternalRef.current = true;
-          cropper.setData(toPreviewData(saved));
-          isApplyingExternalRef.current = false;
-        }
-        emitCrop(cropper, true);
+        isReadyRef.current = true;
+        applySavedCropCleanly(cropper, initialCropRef.current);
       },
       cropstart(e) {
         const action = e.detail.action;
@@ -411,6 +586,7 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
     cropperRef.current = cropper;
 
     return () => {
+      isReadyRef.current = false;
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
@@ -424,18 +600,9 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
   // Smoothly update aspect ratio and saved crop box when switching presets or orientation
   useEffect(() => {
     const cropper = cropperRef.current;
-    if (!cropper) return;
+    if (!cropper || !isReadyRef.current) return;
 
-    isApplyingExternalRef.current = true;
-    cropper.setAspectRatio(aspectRatio);
-
-    const saved = initialCropRef.current;
-    if (saved && saved.width > 0 && saved.height > 0) {
-      cropper.setData(toPreviewData(saved));
-    }
-
-    isApplyingExternalRef.current = false;
-    emitCrop(cropper, true);
+    applySavedCropCleanly(cropper, initialCropRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presetKey, aspectRatio]);
 
@@ -458,42 +625,13 @@ const CropperEditorInner: React.FC<CropperEditorProps> = ({
   const handleFitCenter = () => {
     const cropper = cropperRef.current;
     if (!cropper) return;
-    cropper.reset();
-    const imgData = cropper.getImageData();
-    const natW = imgData.naturalWidth;
-    const natH = imgData.naturalHeight;
-    if (!natW || !natH) return;
-
-    baseRatioRef.current = imgData.width / natW;
-
-    const imgAspect = natW / natH;
-    let w: number;
-    let h: number;
-    if (imgAspect > aspectRatio) {
-      h = natH;
-      w = h * aspectRatio;
-    } else {
-      w = natW;
-      h = w / aspectRatio;
-    }
-    cropper.setData({
-      x: (natW - w) / 2,
-      y: (natH - h) / 2,
-      width: w,
-      height: h,
-    });
-    emitCrop(cropper, true);
+    applyCenteredCropBox(cropper, 1);
   };
 
   const handleReset = () => {
     const cropper = cropperRef.current;
     if (!cropper) return;
-    cropper.reset();
-    const imgData = cropper.getImageData();
-    if (imgData.naturalWidth > 0 && imgData.width > 0) {
-      baseRatioRef.current = imgData.width / imgData.naturalWidth;
-    }
-    emitCrop(cropper, true);
+    applyCenteredCropBox(cropper, 1);
   };
 
   return (

@@ -294,7 +294,7 @@ function buildPrintFilenameDetailed(
   const oriented = getOrientedPrintPreset(preset, orientation);
   const sep = config.separator;
   const orientTag = config.includeOrientation ? (orientation === 'landscape' ? 'L' : 'P') : '';
-  const dpiTag = config.includeDpi ? '300dpi' : '';
+  const dpiTag = config.includeDpi ? `${oriented.dpi}dpi` : '';
   const ratioTag = config.casing === 'lower' ? oriented.fileTag.toLowerCase() : oriented.fileTag;
 
   if (config.preset === 'buyer-sizes') {
@@ -361,9 +361,13 @@ export function formatPrintFilename(
   return buildPrintFilenameDetailed(config, preset, orientation, ext).filename;
 }
 
-export function formatPrintZipName(config: NamingConfig, orientation: Orientation): string {
+export function formatPrintZipName(
+  config: NamingConfig,
+  orientation: Orientation,
+  targetDpi = 300
+): string {
   const orientTag = config.includeOrientation ? (orientation === 'landscape' ? 'L' : 'P') : '';
-  const dpiTag = config.includeDpi ? '300dpi' : 'prints';
+  const dpiTag = config.includeDpi ? `${targetDpi}dpi` : 'prints';
   return assembleBudgetedFilename({
     prefixRaw: config.prefix,
     nameRaw: config.baseName,
@@ -458,7 +462,8 @@ export function getPrintNamingPreview(
   config: NamingConfig,
   presets: PrintPreset[],
   orientation: Orientation,
-  ext: 'jpg' | 'png'
+  ext: 'jpg' | 'png',
+  targetDpi = presets[0]?.dpi ?? 300
 ): {
   zipName: string;
   files: PreviewFileEntry[];
@@ -469,7 +474,7 @@ export function getPrintNamingPreview(
     nameRaw: config.baseName,
     trailingMeta: [
       config.includeOrientation ? (orientation === 'landscape' ? 'L' : 'P') : '',
-      config.includeDpi ? '300dpi' : 'prints',
+      config.includeDpi ? `${targetDpi}dpi` : 'prints',
     ].filter(Boolean),
     separator: config.separator,
     casing: config.casing,

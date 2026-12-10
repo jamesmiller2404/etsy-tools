@@ -15,7 +15,13 @@ import {
   Store,
   Zap,
 } from 'lucide-react';
-import { BG_COLOR_SWATCHES, LISTING_PRESETS, ListingPreset, Orientation } from '../config/presets';
+import {
+  BG_COLOR_SWATCHES,
+  LISTING_PRESETS,
+  ListingPreset,
+  Orientation,
+  PrintPreset,
+} from '../config/presets';
 import { SharedPrintState, UploadedArtwork } from '../types/artwork';
 import {
   computeSyncedCropBox,
@@ -36,6 +42,7 @@ import {
   exportSizeGuideJpeg,
   SizeGuideConfig,
 } from '../utils/sizeGuideGenerator';
+import { CropLightboxModal, CropPreviewSlide } from './CropLightboxModal';
 import { CropperEditor } from './CropperEditor';
 import { FileNamingPanel } from './FileNamingPanel';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
@@ -49,6 +56,11 @@ interface ListingGeneratorProps {
   onPrintStateChange: React.Dispatch<React.SetStateAction<SharedPrintState>>;
   sizeGuideConfig: SizeGuideConfig;
   onSizeGuideConfigChange: (next: SizeGuideConfig) => void;
+  printPresets: PrintPreset[];
+  targetDpi: number;
+  defaultBgColor: string;
+  defaultAutoCompress1MB: boolean;
+  defaultShowSafeZones: boolean;
 }
 
 type ListingSelectionId = ListingPreset['id'] | 'size-guide';
@@ -61,15 +73,33 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
   onPrintStateChange,
   sizeGuideConfig,
   onSizeGuideConfigChange,
+  printPresets,
+  targetDpi,
+  defaultBgColor,
+  defaultAutoCompress1MB,
+  defaultShowSafeZones,
 }) => {
   const [selectedView, setSelectedView] = useState<ListingSelectionId>('listing-landscape');
   const activePresetId: ListingPreset['id'] =
     selectedView === 'size-guide' ? 'listing-landscape' : selectedView;
   const [crops, setCrops] = useState<Partial<Record<ListingPreset['id'], CropBox>>>({});
-  const [showSafeZones, setShowSafeZones] = useState(true);
-  const [bgColor, setBgColor] = useState('#FFFFFF');
-  const [autoCompress1MB, setAutoCompress1MB] = useState(true);
+  const [showSafeZones, setShowSafeZones] = useState(defaultShowSafeZones);
+  const [bgColor, setBgColor] = useState(defaultBgColor);
+  const [autoCompress1MB, setAutoCompress1MB] = useState(defaultAutoCompress1MB);
   const [cropVersion, setCropVersion] = useState(0);
+  const [lightboxPresetId, setLightboxPresetId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setShowSafeZones(defaultShowSafeZones);
+  }, [defaultShowSafeZones]);
+
+  useEffect(() => {
+    setBgColor(defaultBgColor);
+  }, [defaultBgColor]);
+
+  useEffect(() => {
+    setAutoCompress1MB(defaultAutoCompress1MB);
+  }, [defaultAutoCompress1MB]);
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<string | null>(null);
@@ -207,36 +237,37 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
     return formatListingFilename(namingConfig, preset);
   };
 
-  const handleDownloadActive = async () => {
+  const handleDownloadPreset = async (preset: ListingPreset) => {
     if (isExporting) return;
     setIsExporting(true);
     setExportError(null);
-    setExportProgress(`Compressing ${activePreset.label}...`);
+    setExportProgress(`Compressing ${preset.label}...`);
 
     try {
       await new Promise((r) => setTimeout(r, 25));
+      const crop = getCropForPreset(preset);
       const blob = await exportUnderSizeLimit(
         artwork.image,
-        activeCrop,
-        activePreset.width,
-        activePreset.height,
+        crop,
+        preset.width,
+        preset.height,
         {
           dpi: 72,
-          maxSizeMB: activePreset.defaultMaxSizeMB,
+          maxSizeMB: preset.defaultMaxSizeMB,
           bgColor,
           enforceLimit: autoCompress1MB,
           format: 'jpeg',
         }
       );
 
-      const filename = buildFilename(activePreset);
+      const filename = buildFilename(preset);
       triggerDownload(blob, filename);
       setLastExport({
-        label: activePreset.label,
+        label: preset.label,
         filename,
         sizeBytes: blob.size,
-        width: activePreset.width,
-        height: activePreset.height,
+        width: preset.width,
+        height: preset.height,
       });
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Failed to export image.');
@@ -245,6 +276,8 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
       setExportProgress(null);
     }
   };
+
+  const handleDownloadActive = () => handleDownloadPreset(activePreset);
 
   const handleDownloadAllZip = async () => {
     if (isExporting) return;
@@ -281,6 +314,7 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
       await new Promise((r) => setTimeout(r, 25));
       const sizeGuideBlob = await exportSizeGuideJpeg(artwork, printState, sizeGuideConfig, {
         autoCompress1MB,
+        printPresets,
       });
       zip.file(
         formatSizeGuideFilename(namingConfig, sizeGuideConfig.aspect),
@@ -324,6 +358,27 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
       ),
     [activeCrop.width, activeCrop.height, activePreset.width, activePreset.height]
   );
+
+  const previewSlides = useMemo<CropPreviewSlide[]>(() => {
+    return LISTING_PRESETS.map((preset) => {
+      const crop = getCropForPreset(preset);
+      const quality = assessCropQuality(crop.width, crop.height, preset.width, preset.height, 72);
+      return {
+        id: preset.id,
+        shortLabel: preset.shortLabel,
+        label: preset.label,
+        filename: formatListingFilename(namingConfig, preset),
+        subtitle: preset.description,
+        targetWidth: preset.width,
+        targetHeight: preset.height,
+        crop,
+        bgColor,
+        qualityLabel: quality.label,
+        qualitySeverity: quality.severity,
+        supportsSafeZone: preset.supportsSafeZone,
+      };
+    });
+  }, [namingConfig, getCropForPreset, bgColor]);
 
   const presetSelectorCard = (
     <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
@@ -373,7 +428,8 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
                   Print Size Guide Graphic
                 </div>
                 <div className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Shows all 5 cropped ratios &amp; step-down sizes
+                  Shows {printPresets.length} cropped{' '}
+                  {printPresets.length === 1 ? 'ratio' : 'ratios'} &amp; step-down sizes
                 </div>
               </div>
               <span className="shrink-0 rounded-md bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-orange-700 dark:text-orange-300">
@@ -437,6 +493,9 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
           namingConfig={namingConfig}
           config={sizeGuideConfig}
           onConfigChange={onSizeGuideConfigChange}
+          printPresets={printPresets}
+          targetDpi={targetDpi}
+          defaultAutoCompress1MB={defaultAutoCompress1MB}
           variant="inline"
         />
       </div>
@@ -594,6 +653,7 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
               config={namingConfig}
               onChange={onNamingChange}
               activePresetId={activePresetId}
+              onOpenCropPreview={(id) => setLightboxPresetId(id ?? activePresetId)}
             />
           </div>
 
@@ -698,6 +758,20 @@ export const ListingGenerator: React.FC<ListingGeneratorProps> = ({
           )}
         </div>
       </div>
+
+      {/* Magnified Full-Screen Crop Proof View Modal */}
+      <CropLightboxModal
+        isOpen={lightboxPresetId !== null}
+        onClose={() => setLightboxPresetId(null)}
+        artwork={artwork}
+        slides={previewSlides}
+        initialSlideId={lightboxPresetId ?? activePresetId}
+        isExporting={isExporting}
+        onDownloadSlide={(slideId) => {
+          const targetPreset = LISTING_PRESETS.find((p) => p.id === slideId);
+          if (targetPreset) return handleDownloadPreset(targetPreset);
+        }}
+      />
     </div>
   );
 };

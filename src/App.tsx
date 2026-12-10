@@ -1,17 +1,24 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Frame,
   HelpCircle,
   LayoutGrid,
-  Lock,
-  Moon,
   Printer,
-  Sun,
+  Settings,
 } from 'lucide-react';
 import { Dropzone } from './components/Dropzone';
 import { HelpModal } from './components/HelpModal';
 import { ListingGenerator } from './components/ListingGenerator';
 import { PrintPackager } from './components/PrintPackager';
+import { SettingsModal } from './components/SettingsModal';
+import { getActivePrintPresets } from './config/presets';
+import {
+  AppSettings,
+  DEFAULT_APP_SETTINGS,
+  loadAppSettings,
+  resolveTargetDimension,
+  saveAppSettings,
+} from './config/settings';
 import {
   createDefaultSharedPrintState,
   SharedPrintState,
@@ -29,45 +36,108 @@ import {
 
 
 type WorkspaceMode = 'print-packager' | 'listing-generator';
-type Theme = 'dark' | 'light';
 
 export const App: React.FC = () => {
   const [mode, setMode] = useState<WorkspaceMode>('print-packager');
   const [artwork, setArtwork] = useState<UploadedArtwork | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
   const [namingConfig, setNamingConfig] = useState<NamingConfig>(() => ({
     baseName: 'artwork',
     ...loadSavedNamingPreferences(),
   }));
-  const [printState, setPrintState] = useState<SharedPrintState>(() =>
-    createDefaultSharedPrintState('portrait', '#FFFFFF')
+  const [printState, setPrintState] = useState<SharedPrintState>(() => ({
+    ...createDefaultSharedPrintState('portrait', settings.defaultBgColor),
+    cropSyncMode: settings.defaultCropSyncMode,
+  }));
+  const [sizeGuideConfig, setSizeGuideConfig] = useState<SizeGuideConfig>(() => ({
+    ...DEFAULT_SIZE_GUIDE_CONFIG,
+    aspect: settings.defaultSizeGuideAspect,
+    theme: settings.defaultSizeGuideTheme,
+    units: settings.defaultSizeGuideUnits,
+    shopName: settings.defaultShopName,
+    footerText: settings.defaultSizeGuideFooterText,
+  }));
+
+  const resolvedTarget = useMemo(() => resolveTargetDimension(settings), [settings]);
+
+  const activePrintPresets = useMemo(
+    () =>
+      getActivePrintPresets(
+        {
+          shortInches: resolvedTarget.shortInches,
+          longInches: resolvedTarget.longInches,
+          targetDpi: resolvedTarget.targetDpi,
+        },
+        settings.enabledPrintRatioIds
+      ),
+    [resolvedTarget, settings.enabledPrintRatioIds]
   );
-  const [sizeGuideConfig, setSizeGuideConfig] = useState<SizeGuideConfig>(
-    DEFAULT_SIZE_GUIDE_CONFIG
+
+  const resolutionTarget = useMemo(
+    () => ({
+      shortPx: resolvedTarget.shortPx,
+      longPx: resolvedTarget.longPx,
+      targetDpi: resolvedTarget.targetDpi,
+      label: resolvedTarget.label,
+    }),
+    [resolvedTarget]
   );
-  const [theme, setTheme] = useState<Theme>(() => {
-    try {
-      const saved = window.localStorage.getItem('etsyprep-theme');
-      if (saved === 'light' || saved === 'dark') return saved;
-    } catch {
-      // Ignore storage access errors
-    }
-    return 'dark';
-  });
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
+    if (settings.theme === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
-    try {
-      window.localStorage.setItem('etsyprep-theme', theme);
-    } catch {
-      // Ignore storage access errors
+    saveAppSettings(settings);
+  }, [settings]);
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const handleUpdateSettings = useCallback((updater: (prev: AppSettings) => AppSettings) => {
+    const prev = settingsRef.current;
+    const next = updater(prev);
+    settingsRef.current = next;
+    setSettings(next);
+
+    // Immediately propagate default branding/size guide changes to active SizeGuideConfig
+    if (
+      next.defaultShopName !== prev.defaultShopName ||
+      next.defaultSizeGuideTheme !== prev.defaultSizeGuideTheme ||
+      next.defaultSizeGuideUnits !== prev.defaultSizeGuideUnits ||
+      next.defaultSizeGuideAspect !== prev.defaultSizeGuideAspect ||
+      next.defaultSizeGuideFooterText !== prev.defaultSizeGuideFooterText
+    ) {
+      setSizeGuideConfig((sg) => ({
+        ...sg,
+        shopName: next.defaultShopName,
+        theme: next.defaultSizeGuideTheme,
+        units: next.defaultSizeGuideUnits,
+        aspect: next.defaultSizeGuideAspect,
+        footerText: next.defaultSizeGuideFooterText,
+      }));
     }
-  }, [theme]);
+
+    // Immediately propagate default bgColor / cropSyncMode changes to active printState
+    if (
+      next.defaultBgColor !== prev.defaultBgColor ||
+      next.defaultCropSyncMode !== prev.defaultCropSyncMode
+    ) {
+      setPrintState((ps) => ({
+        ...ps,
+        bgColor: next.defaultBgColor,
+        cropSyncMode: next.defaultCropSyncMode,
+      }));
+    }
+  }, []);
+
+  const handleResetSettings = useCallback(() => {
+    handleUpdateSettings(() => ({ ...DEFAULT_APP_SETTINGS }));
+  }, [handleUpdateSettings]);
 
   const revokeArtworkUrls = (art: UploadedArtwork | null) => {
     if (!art) return;
@@ -95,13 +165,14 @@ export const App: React.FC = () => {
       ...prev,
       baseName: next.baseName,
     }));
-    setPrintState((prev) =>
-      createDefaultSharedPrintState(
+    setPrintState((prev) => ({
+      ...createDefaultSharedPrintState(
         next.width > next.height ? 'landscape' : 'portrait',
         prev.bgColor
-      )
-    );
-  }, []);
+      ),
+      cropSyncMode: settings.defaultCropSyncMode,
+    }));
+  }, [settings.defaultCropSyncMode]);
 
   const handleNamingChange = useCallback((next: NamingConfig) => {
     setNamingConfig(next);
@@ -114,10 +185,6 @@ export const App: React.FC = () => {
       return null;
     });
   }, []);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  };
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900 transition-colors dark:bg-zinc-950 dark:text-zinc-100">
@@ -139,7 +206,7 @@ export const App: React.FC = () => {
                 </span>
               </div>
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                300 DPI Print Packager &amp; Listing Image Generator
+                {resolvedTarget.targetDpi} DPI Print Packager &amp; Listing Image Generator
               </p>
             </div>
           </div>
@@ -159,7 +226,7 @@ export const App: React.FC = () => {
               }`}
             >
               <Printer className="h-3.5 w-3.5 text-orange-500" />
-              <span>Digital Print Packager (300 DPI)</span>
+              <span>Digital Print Packager ({resolvedTarget.targetDpi} DPI)</span>
             </button>
             <button
               type="button"
@@ -175,7 +242,7 @@ export const App: React.FC = () => {
             </button>
           </nav>
 
-          {/* Help & Theme Actions */}
+          {/* Help & Settings Actions */}
           <div className="order-2 flex items-center gap-2 sm:order-3">
             <button
               type="button"
@@ -189,22 +256,13 @@ export const App: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={toggleTheme}
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+              onClick={() => setIsSettingsOpen(true)}
+              aria-label="Open Studio Settings"
+              title="Studio Settings"
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
             >
-              {theme === 'dark' ? (
-                <>
-                  <Sun className="h-3.5 w-3.5 text-amber-400" />
-                  <span className="hidden md:inline">Light</span>
-                </>
-              ) : (
-                <>
-                  <Moon className="h-3.5 w-3.5 text-indigo-500" />
-                  <span className="hidden md:inline">Dark</span>
-                </>
-              )}
+              <Settings className="h-3.5 w-3.5 text-orange-500" />
+              <span className="hidden md:inline">Settings</span>
             </button>
           </div>
         </div>
@@ -219,8 +277,9 @@ export const App: React.FC = () => {
                 Prepare Etsy prints &amp; listing images in seconds
               </h2>
               <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-                Drop one high-resolution artwork to generate true 300 DPI multi-ratio wall art packs
-                and Etsy-ready listing &amp; shop assets — 100% locally in your browser.
+                Drop one high-resolution artwork to generate true {resolvedTarget.targetDpi} DPI
+                multi-ratio wall art packs and Etsy-ready listing &amp; shop assets — 100% locally
+                in your browser.
               </p>
             </div>
 
@@ -228,6 +287,7 @@ export const App: React.FC = () => {
               artwork={artwork}
               onArtworkLoad={handleArtworkLoad}
               onArtworkClear={handleArtworkClear}
+              resolutionTarget={resolutionTarget}
             />
 
             {/* Feature Overview Cards */}
@@ -246,9 +306,9 @@ export const App: React.FC = () => {
                   Mode 1: Digital Print Packager
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-                  Outputs 2:3, 3:4, 4:5, 11×14&quot;, and ISO A-Series at true 300 DPI (patched JFIF
-                  / pHYs headers) with Portrait/Landscape toggle, ZIP or 5 individual files, and
-                  automatic 20 MB Etsy cap.
+                  Outputs 2:3, 3:4, 4:5, 5:7, 11×14&quot;, 1:1, and ISO A-Series at true{' '}
+                  {resolvedTarget.targetDpi} DPI (target up to {resolvedTarget.label}, patched JFIF
+                  / pHYs headers) with Portrait/Landscape toggle and automatic 20 MB Etsy cap.
                 </p>
               </button>
 
@@ -281,6 +341,7 @@ export const App: React.FC = () => {
               onArtworkLoad={handleArtworkLoad}
               onArtworkClear={handleArtworkClear}
               compact
+              resolutionTarget={resolutionTarget}
             />
 
             {/* Active Studio Mode */}
@@ -293,6 +354,11 @@ export const App: React.FC = () => {
                 onPrintStateChange={setPrintState}
                 sizeGuideConfig={sizeGuideConfig}
                 onSizeGuideConfigChange={setSizeGuideConfig}
+                printPresets={activePrintPresets}
+                targetDpi={resolvedTarget.targetDpi}
+                defaultPrintFormat={settings.defaultPrintFormat}
+                defaultKeepUnder20MB={settings.defaultKeepUnder20MB}
+                defaultAutoCompress1MB={settings.defaultAutoCompress1MB}
               />
             ) : (
               <ListingGenerator
@@ -303,6 +369,11 @@ export const App: React.FC = () => {
                 onPrintStateChange={setPrintState}
                 sizeGuideConfig={sizeGuideConfig}
                 onSizeGuideConfigChange={setSizeGuideConfig}
+                printPresets={activePrintPresets}
+                targetDpi={resolvedTarget.targetDpi}
+                defaultBgColor={settings.defaultBgColor}
+                defaultAutoCompress1MB={settings.defaultAutoCompress1MB}
+                defaultShowSafeZones={settings.defaultShowSafeZones}
               />
             )}
           </div>
@@ -312,15 +383,18 @@ export const App: React.FC = () => {
       {/* Subtle Footer */}
       <footer className="mt-10 border-t border-zinc-200/70 py-5 dark:border-zinc-800/70">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 text-xs text-zinc-500 sm:px-6 dark:text-zinc-400">
-          <span className="inline-flex items-center gap-1.5">
-            <Lock className="h-3.5 w-3.5 text-emerald-500" />
-            All image processing happens privately in your browser — files never leave your device.
-          </span>
-          <span>EtsyPrep MVP • Static SPA ready for Cloudflare Pages</span>
+          <span>&copy; {new Date().getFullYear()} OffWorld Creations. All rights reserved.</span>
         </div>
       </footer>
 
       <HelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        settings={settings}
+        onUpdateSettings={handleUpdateSettings}
+        onResetSettings={handleResetSettings}
+      />
     </div>
   );
 };

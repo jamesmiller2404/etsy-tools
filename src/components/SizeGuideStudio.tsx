@@ -14,7 +14,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { Orientation } from '../config/presets';
+import { Orientation, PRINT_PRESETS, PrintPreset } from '../config/presets';
+import { getDefaultSizeGuideFooter } from '../config/settings';
 import { SharedPrintState, UploadedArtwork } from '../types/artwork';
 import { formatBytes, triggerDownload } from '../utils/exportImage';
 import { formatSizeGuideFilename, NamingConfig } from '../utils/fileNaming';
@@ -37,6 +38,9 @@ interface SizeGuideStudioProps {
   namingConfig: NamingConfig;
   config: SizeGuideConfig;
   onConfigChange: (next: SizeGuideConfig) => void;
+  printPresets?: PrintPreset[];
+  targetDpi?: number;
+  defaultAutoCompress1MB?: boolean;
   variant?: 'inline' | 'modal';
   onClose?: () => void;
 }
@@ -59,15 +63,22 @@ export const SizeGuideStudio: React.FC<SizeGuideStudioProps> = ({
   namingConfig,
   config,
   onConfigChange,
+  printPresets = PRINT_PRESETS,
+  targetDpi = printPresets[0]?.dpi ?? 300,
+  defaultAutoCompress1MB = true,
   variant = 'inline',
   onClose,
 }) => {
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [showSafeZones, setShowSafeZones] = useState(false);
-  const [autoCompress1MB, setAutoCompress1MB] = useState(true);
+  const [autoCompress1MB, setAutoCompress1MB] = useState(defaultAutoCompress1MB);
   const [isExporting, setIsExporting] = useState(false);
   const [lastExport, setLastExport] = useState<{ filename: string; sizeBytes: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAutoCompress1MB(defaultAutoCompress1MB);
+  }, [defaultAutoCompress1MB]);
 
   // Close modal on Escape
   useEffect(() => {
@@ -83,8 +94,8 @@ export const SizeGuideStudio: React.FC<SizeGuideStudioProps> = ({
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
-    renderSizeGuideToCanvas(canvas, artwork, printState, config, false);
-  }, [artwork, printState, config]);
+    renderSizeGuideToCanvas(canvas, artwork, printState, config, false, printPresets);
+  }, [artwork, printState, config, printPresets]);
 
   const exportDims = getSizeGuideExportDimensions(config.aspect);
   const previewFilename = formatSizeGuideFilename(namingConfig, config.aspect);
@@ -97,6 +108,7 @@ export const SizeGuideStudio: React.FC<SizeGuideStudioProps> = ({
       await new Promise((r) => setTimeout(r, 25));
       const blob = await exportSizeGuideJpeg(artwork, printState, config, {
         autoCompress1MB,
+        printPresets,
       });
       triggerDownload(blob, previewFilename);
       setLastExport({ filename: previewFilename, sizeBytes: blob.size });
@@ -153,9 +165,9 @@ export const SizeGuideStudio: React.FC<SizeGuideStudioProps> = ({
         </div>
 
         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-          Each of the 5 cards displays your actual cropped artwork from Mode 1 along with its
-          proportional step-down frame sizes. Adjust any ratio crop in Mode 1 to update this graphic
-          automatically.
+          Each of the {printPresets.length} {printPresets.length === 1 ? 'card' : 'cards'} displays
+          your actual cropped artwork from Mode 1 along with its proportional step-down frame sizes.
+          Adjust any ratio crop in Mode 1 to update this graphic automatically.
         </p>
       </div>
 
@@ -323,7 +335,7 @@ export const SizeGuideStudio: React.FC<SizeGuideStudioProps> = ({
                 maxLength={100}
                 value={config.footerText}
                 onChange={(e) => onConfigChange({ ...config, footerText: e.target.value })}
-                placeholder="INSTANT DIGITAL DOWNLOAD • 300 DPI PRINT QUALITY • NO PHYSICAL FRAME INCLUDED"
+                placeholder={getDefaultSizeGuideFooter(targetDpi)}
                 className="mt-1 w-full rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
               />
             </div>
@@ -417,8 +429,9 @@ export const SizeGuideStudio: React.FC<SizeGuideStudioProps> = ({
                 Listing Print Size Guide Generator
               </h2>
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Create a buyer-facing graphic showcasing all 5 cropped print ratios &amp; step-down
-                sizes
+                Create a buyer-facing graphic showcasing your {printPresets.length} cropped print{' '}
+                {printPresets.length === 1 ? 'ratio' : 'ratios'} &amp; step-down sizes ({targetDpi}{' '}
+                DPI)
               </p>
             </div>
             <button

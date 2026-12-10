@@ -41,6 +41,7 @@ import {
 } from '../utils/fileNaming';
 import { assessCropQuality } from '../utils/resolution';
 import { resolvePrintCrop, SizeGuideConfig } from '../utils/sizeGuideGenerator';
+import { CropLightboxModal, CropPreviewSlide } from './CropLightboxModal';
 import { CropperEditor } from './CropperEditor';
 import { FileNamingPanel } from './FileNamingPanel';
 import { SizeGuideStudio } from './SizeGuideStudio';
@@ -53,6 +54,11 @@ interface PrintPackagerProps {
   onPrintStateChange: React.Dispatch<React.SetStateAction<SharedPrintState>>;
   sizeGuideConfig: SizeGuideConfig;
   onSizeGuideConfigChange: (next: SizeGuideConfig) => void;
+  printPresets: PrintPreset[];
+  targetDpi: number;
+  defaultPrintFormat: 'jpeg' | 'png';
+  defaultKeepUnder20MB: boolean;
+  defaultAutoCompress1MB: boolean;
 }
 
 type ExportFormat = 'jpeg' | 'png';
@@ -128,14 +134,24 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
   onPrintStateChange,
   sizeGuideConfig,
   onSizeGuideConfigChange,
+  printPresets,
+  targetDpi,
+  defaultPrintFormat,
+  defaultKeepUnder20MB,
+  defaultAutoCompress1MB,
 }) => {
   const { orientation, cropSyncMode, bgColor } = printState;
+  const effectivePresets = printPresets.length > 0 ? printPresets : PRINT_PRESETS;
+  const ratioCount = effectivePresets.length;
 
-  const [activePresetId, setActivePresetId] = useState<PrintPreset['id']>('ratio-2-3');
-  const [keepUnder20MB, setKeepUnder20MB] = useState(true);
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('jpeg');
+  const [activePresetId, setActivePresetId] = useState<PrintPreset['id']>(
+    () => effectivePresets[0].id
+  );
+  const [keepUnder20MB, setKeepUnder20MB] = useState(defaultKeepUnder20MB);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>(defaultPrintFormat);
   const [cropVersion, setCropVersion] = useState(0);
   const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
+  const [lightboxPresetId, setLightboxPresetId] = useState<string | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number; label: string } | null>(
@@ -148,6 +164,22 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
   } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
+  // Sync defaults when updated in Settings modal
+  useEffect(() => {
+    setExportFormat(defaultPrintFormat);
+  }, [defaultPrintFormat]);
+
+  useEffect(() => {
+    setKeepUnder20MB(defaultKeepUnder20MB);
+  }, [defaultKeepUnder20MB]);
+
+  // Keep activePresetId valid if the user disables that ratio in Settings
+  useEffect(() => {
+    if (!effectivePresets.some((p) => p.id === activePresetId)) {
+      setActivePresetId(effectivePresets[0].id);
+    }
+  }, [effectivePresets, activePresetId]);
+
   // Reset local export UI & cropper key when a brand-new artwork is uploaded
   useEffect(() => {
     setLastExportSummary(null);
@@ -156,8 +188,8 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
   }, [artwork]);
 
   const activePreset = useMemo(
-    () => PRINT_PRESETS.find((p) => p.id === activePresetId) ?? PRINT_PRESETS[0],
-    [activePresetId]
+    () => effectivePresets.find((p) => p.id === activePresetId) ?? effectivePresets[0],
+    [effectivePresets, activePresetId]
   );
 
   const activeOriented = useMemo(
@@ -175,15 +207,16 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     () => getCropForPreset(activePreset),
     // Only recalculate initialCrop fed to CropperEditor on preset/orientation/mode/reset switches
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activePreset, orientation, cropSyncMode, cropVersion, artwork]
+    [activePreset.id, orientation, cropSyncMode, cropVersion, artwork]
   );
 
   const handleCropChange = useCallback(
     (crop: CropBox) => {
+      const currentId = activePreset.id;
       onPrintStateChange((prev) => {
         const currentOrient = prev.orientation;
         const orientState = prev.byOrientation[currentOrient];
-        const preset = PRINT_PRESETS.find((p) => p.id === activePresetId) ?? PRINT_PRESETS[0];
+        const preset = PRINT_PRESETS.find((p) => p.id === currentId) ?? PRINT_PRESETS[0];
         const dims = getOrientedDimensions(preset, currentOrient);
         const maxFit = computeSyncedCropBox(artwork.width, artwork.height, dims.aspectRatio);
         const nextZoomFraction = Math.max(
@@ -200,7 +233,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
               [currentOrient]: {
                 focalPoint: nextFocal,
                 cropZoomFraction: nextZoomFraction,
-                customCrops: { ...orientState.customCrops, [activePresetId]: crop },
+                customCrops: { ...orientState.customCrops, [currentId]: crop },
               },
             },
           };
@@ -212,13 +245,13 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
             ...prev.byOrientation,
             [currentOrient]: {
               ...orientState,
-              customCrops: { ...orientState.customCrops, [activePresetId]: crop },
+              customCrops: { ...orientState.customCrops, [currentId]: crop },
             },
           },
         };
       });
     },
-    [onPrintStateChange, artwork.width, artwork.height, activePresetId]
+    [onPrintStateChange, artwork.width, artwork.height, activePreset.id]
   );
 
   const handleOrientationChange = (next: Orientation) => {
@@ -299,7 +332,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     setProgress({
       current: 1,
       total: 1,
-      label: `Rendering ${oriented.label} (${oriented.width}×${oriented.height} @ 300 DPI)...`,
+      label: `Rendering ${oriented.label} (${oriented.width}×${oriented.height} @ ${targetDpi} DPI)...`,
     });
 
     try {
@@ -338,13 +371,13 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
       const zip = new JSZip();
       const summaries: ExportedFileSummary[] = [];
 
-      for (let i = 0; i < PRINT_PRESETS.length; i++) {
-        const preset = PRINT_PRESETS[i];
+      for (let i = 0; i < effectivePresets.length; i++) {
+        const preset = effectivePresets[i];
         const oriented = getOrientedPrintPreset(preset, orientation);
         setProgress({
           current: i + 1,
-          total: PRINT_PRESETS.length + 1,
-          label: `Rendering ${oriented.label} (${oriented.width.toLocaleString()}×${oriented.height.toLocaleString()} @ 300 DPI)...`,
+          total: effectivePresets.length + 1,
+          label: `Rendering ${oriented.label} (${oriented.width.toLocaleString()}×${oriented.height.toLocaleString()} @ ${targetDpi} DPI)...`,
         });
         await new Promise((r) => setTimeout(r, 30));
 
@@ -362,9 +395,9 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
       }
 
       setProgress({
-        current: PRINT_PRESETS.length + 1,
-        total: PRINT_PRESETS.length + 1,
-        label: 'Packaging 300 DPI ZIP archive...',
+        current: effectivePresets.length + 1,
+        total: effectivePresets.length + 1,
+        label: `Packaging ${targetDpi} DPI ZIP archive...`,
       });
       await new Promise((r) => setTimeout(r, 30));
 
@@ -373,7 +406,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         compression: 'STORE',
       });
 
-      const zipFilename = formatPrintZipName(namingConfig, orientation);
+      const zipFilename = formatPrintZipName(namingConfig, orientation, targetDpi);
       triggerDownload(zipBlob, zipFilename);
 
       setLastExportSummary({
@@ -399,13 +432,13 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     try {
       const summaries: ExportedFileSummary[] = [];
 
-      for (let i = 0; i < PRINT_PRESETS.length; i++) {
-        const preset = PRINT_PRESETS[i];
+      for (let i = 0; i < effectivePresets.length; i++) {
+        const preset = effectivePresets[i];
         const oriented = getOrientedPrintPreset(preset, orientation);
         setProgress({
           current: i + 1,
-          total: PRINT_PRESETS.length,
-          label: `Exporting ${i + 1}/5: ${oriented.label} (${oriented.width.toLocaleString()}×${oriented.height.toLocaleString()})...`,
+          total: effectivePresets.length,
+          label: `Exporting ${i + 1}/${effectivePresets.length}: ${oriented.label} (${oriented.width.toLocaleString()}×${oriented.height.toLocaleString()})...`,
         });
         await new Promise((r) => setTimeout(r, 30));
 
@@ -421,8 +454,8 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
           underLimit: blob.size <= ETSY_DIGITAL_MAX_MB * 1024 * 1024,
         });
 
-        // Short stagger so browsers allow all 5 sequential downloads
-        if (i < PRINT_PRESETS.length - 1) {
+        // Short stagger so browsers allow all sequential downloads
+        if (i < effectivePresets.length - 1) {
           await new Promise((r) => setTimeout(r, 260));
         }
       }
@@ -444,13 +477,52 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
     : 0;
 
   const lowResRatios = useMemo(() => {
-    return PRINT_PRESETS.map((preset) => {
+    return effectivePresets
+      .map((preset) => {
+        const oriented = getOrientedPrintPreset(preset, orientation);
+        const crop = getCropForPreset(preset);
+        const quality = assessCropQuality(
+          crop.width,
+          crop.height,
+          oriented.width,
+          oriented.height,
+          targetDpi,
+          true
+        );
+        return { preset, oriented, quality };
+      })
+      .filter((item) => item.quality.severity === 'critical');
+  }, [effectivePresets, orientation, getCropForPreset, targetDpi]);
+
+  const previewSlides = useMemo<CropPreviewSlide[]>(() => {
+    const ext = exportFormat === 'png' ? 'png' : 'jpg';
+    return effectivePresets.map((preset) => {
       const oriented = getOrientedPrintPreset(preset, orientation);
       const crop = getCropForPreset(preset);
-      const quality = assessCropQuality(crop.width, crop.height, oriented.width, oriented.height, 300);
-      return { preset, oriented, quality };
-    }).filter((item) => item.quality.severity === 'critical');
-  }, [orientation, getCropForPreset]);
+      const quality = assessCropQuality(
+        crop.width,
+        crop.height,
+        oriented.width,
+        oriented.height,
+        targetDpi,
+        true
+      );
+      return {
+        id: preset.id,
+        shortLabel: oriented.shortLabel,
+        label: oriented.label,
+        filename: formatPrintFilename(namingConfig, preset, orientation, ext),
+        subtitle: oriented.sizesSummary,
+        targetWidth: oriented.width,
+        targetHeight: oriented.height,
+        dpi: targetDpi,
+        crop,
+        bgColor,
+        qualityLabel: quality.label,
+        qualitySeverity: quality.severity,
+      };
+    });
+  }, [effectivePresets, orientation, namingConfig, exportFormat, getCropForPreset, targetDpi, bgColor]);
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -528,13 +600,13 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
               Editing {activeOriented.label}
             </span>
             <span className="text-xs text-zinc-600 dark:text-zinc-400">
-              {activeOriented.width.toLocaleString()} × {activeOriented.height.toLocaleString()} px @ 300 DPI •{' '}
-              {activeOriented.sizesSummary}
+              {activeOriented.width.toLocaleString()} × {activeOriented.height.toLocaleString()} px @{' '}
+              {targetDpi} DPI • {activeOriented.sizesSummary}
             </span>
           </div>
           <span className="text-xs text-zinc-500 dark:text-zinc-400">
             {cropSyncMode === 'synced'
-              ? 'Focal point syncs automatically across all 5 ratios'
+              ? `Focal point syncs automatically across ${ratioCount === 1 ? 'this ratio' : `all ${ratioCount} ratios`}`
               : 'Each ratio saves its own custom crop box'}
           </span>
         </div>
@@ -551,27 +623,43 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
           onCropChange={handleCropChange}
         />
 
-        {/* All 5 Ratios Live Preview Grid */}
+        {/* Enabled Ratios Live Preview Grid */}
         <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
           <div className="mb-3 flex items-center justify-between">
             <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
               <Layers className="h-3.5 w-3.5 text-orange-500" />
-              All 5 Standard Etsy Print Ratios (Click to Inspect / Adjust)
+              {ratioCount === PRINT_PRESETS.length
+                ? `All ${PRINT_PRESETS.length} Standard Etsy Print Ratios`
+                : `${ratioCount} Active Etsy Print ${ratioCount === 1 ? 'Ratio' : 'Ratios'}`}{' '}
+              (Click to Inspect / Adjust)
             </h3>
-            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">True 300 DPI Output</span>
+            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              True {targetDpi} DPI Output
+            </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-            {PRINT_PRESETS.map((preset) => {
+          <div
+            className={`grid grid-cols-2 gap-2.5 ${
+              ratioCount <= 2
+                ? 'sm:grid-cols-2'
+                : ratioCount === 3
+                  ? 'sm:grid-cols-3'
+                  : ratioCount === 5
+                    ? 'sm:grid-cols-5'
+                    : 'sm:grid-cols-4'
+            }`}
+          >
+            {effectivePresets.map((preset) => {
               const oriented = getOrientedPrintPreset(preset, orientation);
               const crop = getCropForPreset(preset);
-              const isActive = preset.id === activePresetId;
+              const isActive = preset.id === activePreset.id;
               const quality = assessCropQuality(
                 crop.width,
                 crop.height,
                 oriented.width,
                 oriented.height,
-                300
+                targetDpi,
+                true
               );
 
               return (
@@ -624,10 +712,11 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
       <div className="space-y-4 lg:col-span-4">
         <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-50">
-            300 DPI Print Package Export
+            {targetDpi} DPI Print Package Export
           </h2>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            Exports all 5 standard Etsy wall art ratios with binary-patched 300 DPI metadata.
+            Exports {ratioCount === 1 ? '1 print ratio' : `all ${ratioCount} enabled wall art ratios`}{' '}
+            with binary-patched {targetDpi} DPI metadata.
           </p>
 
           {/* Shared File Naming & Organization Panel */}
@@ -638,14 +727,17 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
               onChange={onNamingChange}
               orientation={orientation}
               printExt={exportFormat === 'png' ? 'png' : 'jpg'}
-              activePresetId={activePresetId}
+              activePresetId={activePreset.id}
+              printPresets={effectivePresets}
+              targetDpi={targetDpi}
+              onOpenCropPreview={(id) => setLightboxPresetId(id ?? activePreset.id)}
             />
           </div>
 
           {/* Output Format */}
           <div className="mt-4">
             <span className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              File Format (300 DPI)
+              File Format ({targetDpi} DPI)
             </span>
             <div className="mt-1.5 grid grid-cols-2 gap-2">
               <button
@@ -657,7 +749,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                     : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800'
                 }`}
               >
-                <div className="font-semibold">JPEG (300 DPI)</div>
+                <div className="font-semibold">JPEG ({targetDpi} DPI)</div>
                 <div className="mt-0.5 text-[10px] opacity-80">Best for Etsy 20 MB cap</div>
               </button>
               <button
@@ -669,7 +761,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                     : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800'
                 }`}
               >
-                <div className="font-semibold">PNG (300 DPI)</div>
+                <div className="font-semibold">PNG ({targetDpi} DPI)</div>
                 <div className="mt-0.5 text-[10px] opacity-80">Lossless (larger files)</div>
               </button>
             </div>
@@ -692,7 +784,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                 <span className="mt-0.5 block text-[11px] text-zinc-500 dark:text-zinc-400">
                   {exportFormat === 'png'
                     ? 'Lossless PNG ignores JPEG compression cap. Switch to JPEG to enforce < 20 MB.'
-                    : 'Automatically binary-searches JPEG quality so every 300 DPI print stays safely under 20 MB.'}
+                    : `Automatically binary-searches JPEG quality so every ${targetDpi} DPI print stays safely under 20 MB.`}
                 </span>
               </div>
             </label>
@@ -767,13 +859,14 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                 <AlertOctagon className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
                 <div>
                   <p className="font-semibold">
-                    {lowResRatios.length === PRINT_PRESETS.length
-                      ? 'All 5 print ratios require heavy upscaling (>2×)'
-                      : `${lowResRatios.length} of 5 print ratios require heavy upscaling (>2×)`}
+                    {lowResRatios.length === ratioCount
+                      ? `All ${ratioCount} print ${ratioCount === 1 ? 'ratio requires' : 'ratios require'} heavy upscaling (>2×)`
+                      : `${lowResRatios.length} of ${ratioCount} print ratios require heavy upscaling (>2×)`}
                   </p>
                   <p className="mt-0.5 text-[11px] opacity-90">
                     Affected: {lowResRatios.map((r) => r.oriented.shortLabel).join(', ')}. Effective
-                    print sharpness drops below 150 DPI and may look blurry when printed large.
+                    print sharpness drops below {Math.round(targetDpi / 2)} DPI and may look blurry
+                    when printed large.
                   </p>
                 </div>
               </div>
@@ -789,7 +882,9 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Archive className="h-4 w-4" />
-              Download All 5 Ratios as ZIP
+              {ratioCount === 1
+                ? 'Download Active Ratio as ZIP'
+                : `Download All ${ratioCount} Ratios as ZIP`}
             </button>
 
             <button
@@ -799,10 +894,12 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-800 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
             >
               <FileDown className="h-4 w-4 text-orange-500" />
-              Download 5 Individual Files
+              Download {ratioCount} Individual {ratioCount === 1 ? 'File' : 'Files'}
             </button>
             <p className="text-center text-[11px] text-zinc-500 dark:text-zinc-400">
-              Tip: Use 5 individual files if a combined ZIP exceeds Etsy&apos;s 20 MB per-file upload limit.
+              {ratioCount > 5
+                ? 'Tip: Etsy allows up to 5 files per digital listing — upload as a ZIP (or toggle ratios in Settings).'
+                : "Tip: Use individual files if a combined ZIP exceeds Etsy's 20 MB per-file upload limit."}
             </p>
 
             {/* Quick Launch: Buyer-Facing Print Size Guide Graphic */}
@@ -817,7 +914,8 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                 Create Listing Size Guide Graphic
               </button>
               <p className="mt-1 text-center text-[10px] text-zinc-500 dark:text-zinc-400">
-                Builds an Etsy listing photo showing your 5 cropped prints &amp; step-down sizes
+                Builds an Etsy listing photo showing your {ratioCount} cropped{' '}
+                {ratioCount === 1 ? 'print' : 'prints'} &amp; step-down sizes
               </p>
             </div>
           </div>
@@ -829,7 +927,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
             Included Print Specs ({orientation})
           </h3>
           <div className="mt-2.5 divide-y divide-zinc-100 dark:divide-zinc-800">
-            {PRINT_PRESETS.map((preset) => {
+            {effectivePresets.map((preset) => {
               const oriented = getOrientedPrintPreset(preset, orientation);
               const exported = lastExportSummary?.files.find((f) => f.presetId === preset.id);
               return (
@@ -868,7 +966,7 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                 <span>
                   {lastExportSummary.mode === 'zip'
                     ? `ZIP Ready (${formatBytes(lastExportSummary.totalZipBytes ?? 0)})`
-                    : `Exported ${lastExportSummary.files.length} file${lastExportSummary.files.length > 1 ? 's' : ''} @ 300 DPI`}
+                    : `Exported ${lastExportSummary.files.length} file${lastExportSummary.files.length > 1 ? 's' : ''} @ ${targetDpi} DPI`}
                 </span>
               </div>
               {lastExportSummary.mode === 'zip' &&
@@ -876,8 +974,9 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
                   <p className="mt-1 flex items-start gap-1.5 text-[11px] text-amber-700 dark:text-amber-300">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
-                      Combined ZIP is over 20 MB. Upload using &ldquo;Download 5 Individual Files&rdquo;
-                      instead — Etsy allows up to 5 separate 20 MB files per digital listing!
+                      Combined ZIP is over 20 MB. Upload using &ldquo;Download {ratioCount} Individual{' '}
+                      {ratioCount === 1 ? 'File' : 'Files'}&rdquo; instead — Etsy allows up to 5
+                      separate 20 MB files per digital listing!
                     </span>
                   </p>
                 )}
@@ -895,10 +994,27 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
           namingConfig={namingConfig}
           config={sizeGuideConfig}
           onConfigChange={onSizeGuideConfigChange}
+          printPresets={effectivePresets}
+          targetDpi={targetDpi}
+          defaultAutoCompress1MB={defaultAutoCompress1MB}
           variant="modal"
           onClose={() => setIsSizeGuideOpen(false)}
         />
       )}
+
+      {/* Magnified Full-Screen Crop Proof View Modal */}
+      <CropLightboxModal
+        isOpen={lightboxPresetId !== null}
+        onClose={() => setLightboxPresetId(null)}
+        artwork={artwork}
+        slides={previewSlides}
+        initialSlideId={lightboxPresetId ?? activePreset.id}
+        isExporting={isExporting}
+        onDownloadSlide={(slideId) => {
+          const targetPreset = effectivePresets.find((p) => p.id === slideId);
+          if (targetPreset) return handleDownloadSingle(targetPreset);
+        }}
+      />
     </div>
   );
 };

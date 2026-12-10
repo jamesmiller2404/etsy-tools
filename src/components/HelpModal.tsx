@@ -35,14 +35,24 @@ const PRINT_RATIOS = [
     sizes: '4×5", 8×10", 12×15", 16×20"',
   },
   {
+    ratio: '5:7 Ratio',
+    dims: '6000 × 8400 px',
+    sizes: '5×7", 10×14", 15×21", 20×28"',
+  },
+  {
     ratio: '11×14"',
     dims: '3300 × 4200 px',
     sizes: '11×14" (unique frame ratio)',
   },
   {
+    ratio: '1:1 Square',
+    dims: '7200 × 7200 px',
+    sizes: '8×8", 10×10", 12×12", 16×16", 20×20", 24×24"',
+  },
+  {
     ratio: 'ISO A-Series',
     dims: '7016 × 9933 px',
-    sizes: 'A5, A4, A3, A2, A1, and 5×7"',
+    sizes: 'A5, A4, A3, A2, A1, 50×70 cm',
   },
 ];
 
@@ -156,7 +166,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({ isOpen, onClose }) => {
                     <strong className="text-white">Keep under 20 MB:</strong> Leave the Etsy 20 MB limit toggle enabled so files upload cleanly.
                   </li>
                   <li>
-                    <strong className="text-white">Export:</strong> Download all 5 ratios as a single ZIP, or export 5 individual files (Etsy allows up to 5 digital files per listing).
+                    <strong className="text-white">Export:</strong> Download all enabled ratios as a single ZIP, or export individual files (Etsy allows up to 5 digital files per listing; customize active ratios in Settings).
                   </li>
                 </ol>
 

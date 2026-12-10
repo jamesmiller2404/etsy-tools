@@ -222,24 +222,29 @@ function drawNestedCard(params: {
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  const innerPad = compact ? 14 : 16;
-  const pillH = compact ? 26 : 30;
-  const pillY = y + (compact ? 14 : 18);
+  const isTightCompact = compact && h < 350;
+  const innerPad = isTightCompact ? 12 : compact ? 14 : 16;
+  const pillH = isTightCompact ? 24 : compact ? 26 : 30;
+  const pillY = y + (isTightCompact ? 12 : compact ? 14 : 18);
 
   // Ratio header pill
   roundRect(ctx, x + innerPad, pillY, w - innerPad * 2, pillH, 8);
   ctx.fillStyle = palette.accentSoft;
   ctx.fill();
   ctx.fillStyle = palette.accent;
-  ctx.font = compact ? '700 12px system-ui, sans-serif' : '700 13px system-ui, sans-serif';
+  ctx.font = isTightCompact
+    ? '700 11.5px system-ui, sans-serif'
+    : compact
+      ? '700 12px system-ui, sans-serif'
+      : '700 13px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(oriented.label.toUpperCase(), x + w / 2, pillY + pillH / 2 + 0.5);
 
   // Cropped artwork display box (true aspect ratio)
-  const artAreaTop = pillY + pillH + (compact ? 12 : 16);
+  const artAreaTop = pillY + pillH + (isTightCompact ? 10 : compact ? 12 : 16);
   const artAreaMaxW = w - innerPad * 2;
-  const artAreaMaxH = compact ? 155 : 252;
+  const artAreaMaxH = isTightCompact ? 124 : compact ? 155 : 252;
 
   let drawW = artAreaMaxW;
   let drawH = drawW / oriented.aspectRatio;
@@ -279,17 +284,17 @@ function drawNestedCard(params: {
   const sizes = config.units === 'cm' ? oriented.stepDownCmSizes : oriented.stepDownSizes;
 
   if (compact) {
-    // 2-column chip grid in square 1:1 cards so all 6 sizes fit generously
+    // 2-column chip grid in compact cards so all up to 6 sizes fit generously
     const cols = sizes.length > 3 ? 2 : 1;
-    const chipGap = 6;
+    const chipGap = isTightCompact ? 5 : 6;
     const chipW = (w - innerPad * 2 - (cols - 1) * chipGap) / cols;
-    const chipH = 24;
+    const chipH = isTightCompact ? 22 : 24;
 
     sizes.forEach((sz, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
       const chipX = x + innerPad + col * (chipW + chipGap);
-      const chipY = listTop + 10 + row * (chipH + 6);
+      const chipY = listTop + (isTightCompact ? 8 : 10) + row * (chipH + chipGap);
       roundRect(ctx, chipX, chipY, chipW, chipH, 6);
       ctx.fillStyle = idx === 0 ? palette.accent : palette.chipBg;
       ctx.fill();
@@ -352,8 +357,11 @@ export function renderSizeGuideToCanvas(
   artwork: UploadedArtwork,
   printState: SharedPrintState,
   config: SizeGuideConfig,
-  useFullRes = false
+  useFullRes = false,
+  printPresets: PrintPreset[] = PRINT_PRESETS
 ): void {
+  const activePresets = printPresets.length > 0 ? printPresets : PRINT_PRESETS;
+  const targetDpi = activePresets[0]?.dpi ?? 300;
   const is43 = config.aspect === '4:3';
   const logicalW = is43 ? 1200 : 1000;
   const logicalH = is43 ? 900 : 1000;
@@ -384,10 +392,11 @@ export function renderSizeGuideToCanvas(
 
   // Header Section
   const orientLabel = printState.orientation === 'landscape' ? 'LANDSCAPE' : 'PORTRAIT';
+  const fileCountLabel = `${activePresets.length} HIGH-RESOLUTION ${targetDpi} DPI ${orientLabel} ${activePresets.length === 1 ? 'FILE' : 'FILES'}`;
   const shopTrimmed = config.shopName.trim();
   const eyebrow = shopTrimmed
-    ? `${shopTrimmed.toUpperCase()}  •  5 HIGH-RESOLUTION 300 DPI ${orientLabel} FILES`
-    : `WHAT’S INCLUDED  •  5 HIGH-RESOLUTION 300 DPI ${orientLabel} FILES`;
+    ? `${shopTrimmed.toUpperCase()}  •  ${fileCountLabel}`
+    : `WHAT’S INCLUDED  •  ${fileCountLabel}`;
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
@@ -408,86 +417,177 @@ export function renderSizeGuideToCanvas(
     is43 ? 130 : 116
   );
 
-  // Nested Step-Down Cards
+  // Nested Step-Down Cards (dynamically adapts to 1–7 enabled ratios)
   if (is43) {
-    // 5 equal cards side-by-side
     const padX = 42;
-    const gap = 16;
-    const cardW = (logicalW - padX * 2 - gap * 4) / 5;
-    const cardY = 162;
-    const cardH = 642;
+    const count = activePresets.length;
 
-    PRINT_PRESETS.forEach((preset, idx) => {
-      const oriented = getOrientedPrintPreset(preset, printState.orientation);
-      const crop = resolvePrintCrop(artwork, printState, preset);
-      drawNestedCard({
-        ctx,
-        oriented,
-        crop,
-        sourceImg,
-        coordScale,
-        bgColor: printState.bgColor,
-        palette,
-        config,
-        x: padX + idx * (cardW + gap),
-        y: cardY,
-        w: cardW,
-        h: cardH,
-        compact: false,
+    if (count <= 5) {
+      const gap = 16;
+      const rawCardW = (logicalW - padX * 2 - gap * (count - 1)) / count;
+      const cardW = Math.min(rawCardW, count <= 2 ? 320 : 280);
+      const totalRowW = cardW * count + gap * (count - 1);
+      const startX = (logicalW - totalRowW) / 2;
+      const cardY = 162;
+      const cardH = 642;
+
+      activePresets.forEach((preset, idx) => {
+        const oriented = getOrientedPrintPreset(preset, printState.orientation);
+        const crop = resolvePrintCrop(artwork, printState, preset);
+        drawNestedCard({
+          ctx,
+          oriented,
+          crop,
+          sourceImg,
+          coordScale,
+          bgColor: printState.bgColor,
+          palette,
+          config,
+          x: startX + idx * (cardW + gap),
+          y: cardY,
+          w: cardW,
+          h: cardH,
+          compact: false,
+        });
       });
-    });
+    } else {
+      // 6 cards -> 3 + 3 grid; 7 cards -> 4 + 3 centered grid
+      const gap = 14;
+      const topCount = Math.ceil(count / 2);
+      const topRow = activePresets.slice(0, topCount);
+      const bottomRow = activePresets.slice(topCount);
+      const cardW = (logicalW - padX * 2 - gap * (topCount - 1)) / topCount;
+      const cardH = 326;
+      const row1Y = 146;
+      const row2Y = row1Y + cardH + gap;
+
+      topRow.forEach((preset, idx) => {
+        const oriented = getOrientedPrintPreset(preset, printState.orientation);
+        const crop = resolvePrintCrop(artwork, printState, preset);
+        drawNestedCard({
+          ctx,
+          oriented,
+          crop,
+          sourceImg,
+          coordScale,
+          bgColor: printState.bgColor,
+          palette,
+          config,
+          x: padX + idx * (cardW + gap),
+          y: row1Y,
+          w: cardW,
+          h: cardH,
+          compact: true,
+        });
+      });
+
+      const row2TotalW = cardW * bottomRow.length + gap * (bottomRow.length - 1);
+      const row2StartX = (logicalW - row2TotalW) / 2;
+      bottomRow.forEach((preset, idx) => {
+        const oriented = getOrientedPrintPreset(preset, printState.orientation);
+        const crop = resolvePrintCrop(artwork, printState, preset);
+        drawNestedCard({
+          ctx,
+          oriented,
+          crop,
+          sourceImg,
+          coordScale,
+          bgColor: printState.bgColor,
+          palette,
+          config,
+          x: row2StartX + idx * (cardW + gap),
+          y: row2Y,
+          w: cardW,
+          h: cardH,
+          compact: true,
+        });
+      });
+    }
   } else {
-    // 1:1 Square: 3 cards on Row 1 + 2 centered cards on Row 2
-    const padX = 38;
-    const gap = 16;
-    const cardW = (logicalW - padX * 2 - gap * 2) / 3;
-    const cardH = 374;
-    const row1Y = 142;
-    const row2Y = row1Y + cardH + gap;
+    const count = activePresets.length;
+    const padX = count >= 7 ? 30 : 38;
+    const gap = count >= 7 ? 12 : 16;
 
-    // Row 1: first 3 ratios
-    PRINT_PRESETS.slice(0, 3).forEach((preset, idx) => {
-      const oriented = getOrientedPrintPreset(preset, printState.orientation);
-      const crop = resolvePrintCrop(artwork, printState, preset);
-      drawNestedCard({
-        ctx,
-        oriented,
-        crop,
-        sourceImg,
-        coordScale,
-        bgColor: printState.bgColor,
-        palette,
-        config,
-        x: padX + idx * (cardW + gap),
-        y: row1Y,
-        w: cardW,
-        h: cardH,
-        compact: true,
-      });
-    });
+    if (count <= 3) {
+      // Single centered row for 1–3 ratios
+      const rawCardW = (logicalW - padX * 2 - gap * (count - 1)) / count;
+      const cardW = Math.min(rawCardW, count === 1 ? 420 : 340);
+      const totalRowW = cardW * count + gap * (count - 1);
+      const startX = (logicalW - totalRowW) / 2;
+      const cardH = 640;
+      const rowY = 180;
 
-    // Row 2: remaining 2 ratios centered cleanly
-    const row2TotalW = cardW * 2 + gap;
-    const row2StartX = (logicalW - row2TotalW) / 2;
-    PRINT_PRESETS.slice(3).forEach((preset, idx) => {
-      const oriented = getOrientedPrintPreset(preset, printState.orientation);
-      const crop = resolvePrintCrop(artwork, printState, preset);
-      drawNestedCard({
-        ctx,
-        oriented,
-        crop,
-        sourceImg,
-        coordScale,
-        bgColor: printState.bgColor,
-        palette,
-        config,
-        x: row2StartX + idx * (cardW + gap),
-        y: row2Y,
-        w: cardW,
-        h: cardH,
-        compact: true,
+      activePresets.forEach((preset, idx) => {
+        const oriented = getOrientedPrintPreset(preset, printState.orientation);
+        const crop = resolvePrintCrop(artwork, printState, preset);
+        drawNestedCard({
+          ctx,
+          oriented,
+          crop,
+          sourceImg,
+          coordScale,
+          bgColor: printState.bgColor,
+          palette,
+          config,
+          x: startX + idx * (cardW + gap),
+          y: rowY,
+          w: cardW,
+          h: cardH,
+          compact: false,
+        });
       });
-    });
+    } else {
+      // 4 -> 2+2, 5 -> 3+2, 6 -> 3+3, 7 -> 4+3 centered grid
+      const topCount = count === 4 ? 2 : count <= 6 ? 3 : 4;
+      const topRow = activePresets.slice(0, topCount);
+      const bottomRow = activePresets.slice(topCount);
+      const cardW = (logicalW - padX * 2 - gap * (topCount - 1)) / topCount;
+      const cardH = 374;
+      const row1Y = 142;
+      const row2Y = row1Y + cardH + gap;
+
+      topRow.forEach((preset, idx) => {
+        const oriented = getOrientedPrintPreset(preset, printState.orientation);
+        const crop = resolvePrintCrop(artwork, printState, preset);
+        drawNestedCard({
+          ctx,
+          oriented,
+          crop,
+          sourceImg,
+          coordScale,
+          bgColor: printState.bgColor,
+          palette,
+          config,
+          x: padX + idx * (cardW + gap),
+          y: row1Y,
+          w: cardW,
+          h: cardH,
+          compact: true,
+        });
+      });
+
+      const row2TotalW = cardW * bottomRow.length + gap * (bottomRow.length - 1);
+      const row2StartX = (logicalW - row2TotalW) / 2;
+      bottomRow.forEach((preset, idx) => {
+        const oriented = getOrientedPrintPreset(preset, printState.orientation);
+        const crop = resolvePrintCrop(artwork, printState, preset);
+        drawNestedCard({
+          ctx,
+          oriented,
+          crop,
+          sourceImg,
+          coordScale,
+          bgColor: printState.bgColor,
+          palette,
+          config,
+          x: row2StartX + idx * (cardW + gap),
+          y: row2Y,
+          w: cardW,
+          h: cardH,
+          compact: true,
+        });
+      });
+    }
   }
 
   // Bottom Trust Footer Bar
@@ -504,7 +604,7 @@ export function renderSizeGuideToCanvas(
   ctx.textBaseline = 'middle';
   ctx.fillText(
     config.footerText.trim() ||
-      'INSTANT DIGITAL DOWNLOAD   •   300 DPI PRINT QUALITY   •   NO PHYSICAL FRAME INCLUDED',
+      `INSTANT DIGITAL DOWNLOAD   •   ${targetDpi} DPI PRINT QUALITY   •   NO PHYSICAL FRAME INCLUDED`,
     logicalW / 2,
     footerY + footerH / 2 + 0.5
   );
@@ -530,12 +630,12 @@ export async function exportSizeGuideJpeg(
   artwork: UploadedArtwork,
   printState: SharedPrintState,
   config: SizeGuideConfig,
-  options: { autoCompress1MB?: boolean } = {}
+  options: { autoCompress1MB?: boolean; printPresets?: PrintPreset[] } = {}
 ): Promise<Blob> {
-  const { autoCompress1MB = true } = options;
+  const { autoCompress1MB = true, printPresets = PRINT_PRESETS } = options;
 
   const canvas = document.createElement('canvas');
-  renderSizeGuideToCanvas(canvas, artwork, printState, config, true);
+  renderSizeGuideToCanvas(canvas, artwork, printState, config, true, printPresets);
 
   if (!autoCompress1MB) {
     const blob = await canvasToJpegBlob(canvas, 0.94);
