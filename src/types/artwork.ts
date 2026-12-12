@@ -1,6 +1,22 @@
 import { Orientation, PrintPreset } from '../config/presets';
 import { CropBox, FocalPoint } from '../utils/exportImage';
 
+export interface ArtworkMetadata {
+  formatLabel: string;
+  encoding: string | null;
+  bitDepth: number | null;
+  colorMode: string | null;
+  colorProfile: string | null;
+  isCmyk: boolean;
+  dpiSource: string | null;
+  lastModified: number | null;
+  software: string | null;
+  camera: string | null;
+  dateTaken: string | null;
+  artist: string | null;
+  copyright: string | null;
+}
+
 export interface UploadedArtwork {
   file: File;
   name: string;
@@ -19,6 +35,7 @@ export interface UploadedArtwork {
   mimeType: string;
   detectedDpi: number | null;
   hasAlphaChannel: boolean;
+  metadata: ArtworkMetadata;
 }
 
 export type CropSyncMode = 'synced' | 'per-ratio';

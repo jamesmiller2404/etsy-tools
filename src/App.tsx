@@ -282,19 +282,12 @@ export const App: React.FC = () => {
           <div className="space-y-8 py-4 sm:py-8">
             <div className="mx-auto max-w-2xl text-center">
               <h2 className="text-2xl font-bold tracking-tight text-zinc-900 sm:text-3xl dark:text-white">
-                Prepare Etsy prints &amp; listing images in seconds
+                Prepare Etsy Digital Prints
               </h2>
-              <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-                Drop one high-resolution artwork to generate true {resolvedTarget.targetDpi} DPI
-                multi-ratio wall art packs and Etsy-ready listing &amp; shop assets — 100% locally
-                in your browser.
-              </p>
             </div>
 
             <Dropzone
-              artwork={artwork}
               onArtworkLoad={handleArtworkLoad}
-              onArtworkClear={handleArtworkClear}
               resolutionTarget={resolutionTarget}
             />
 
@@ -342,20 +335,14 @@ export const App: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="space-y-5">
-            {/* Shared Artwork Bar */}
-            <Dropzone
-              artwork={artwork}
-              onArtworkLoad={handleArtworkLoad}
-              onArtworkClear={handleArtworkClear}
-              compact
-              resolutionTarget={resolutionTarget}
-            />
-
+          <div>
             {/* Active Studio Mode */}
             {mode === 'print-packager' ? (
               <PrintPackager
                 artwork={artwork}
+                onArtworkLoad={handleArtworkLoad}
+                onArtworkClear={handleArtworkClear}
+                resolutionTarget={resolutionTarget}
                 namingConfig={namingConfig}
                 onNamingChange={handleNamingChange}
                 printState={printState}

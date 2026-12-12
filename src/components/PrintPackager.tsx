@@ -39,14 +39,18 @@ import {
   formatPrintZipName,
   NamingConfig,
 } from '../utils/fileNaming';
-import { assessCropQuality } from '../utils/resolution';
+import { assessCropQuality, ResolutionTarget } from '../utils/resolution';
 import { resolvePrintCrop, SizeGuideConfig } from '../utils/sizeGuideGenerator';
+import { ArtworkInfoCard } from './ArtworkInfoCard';
 import { CropLightboxModal, CropPreviewSlide } from './CropLightboxModal';
 import { CropperEditor } from './CropperEditor';
 import { PrintExportModal } from './PrintExportModal';
 
 interface PrintPackagerProps {
   artwork: UploadedArtwork;
+  onArtworkLoad: (next: UploadedArtwork) => void;
+  onArtworkClear: () => void;
+  resolutionTarget: ResolutionTarget;
   namingConfig: NamingConfig;
   onNamingChange: (next: NamingConfig) => void;
   printState: SharedPrintState;
@@ -127,6 +131,9 @@ const RatioPreviewThumb: React.FC<RatioThumbProps> = memo(
 
 export const PrintPackager: React.FC<PrintPackagerProps> = ({
   artwork,
+  onArtworkLoad,
+  onArtworkClear,
+  resolutionTarget,
   namingConfig,
   onNamingChange,
   printState,
@@ -749,9 +756,16 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
         </div>
       </div>
 
-      {/* Right Column: Clean Actions & Export Launch */}
-      <div className="space-y-4 lg:col-span-4">
-        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
+      {/* Right Column: Master Image Info & Metadata (Top) + Export Card (Lower) */}
+      <div className="flex flex-col gap-4 lg:col-span-4">
+        <ArtworkInfoCard
+          artwork={artwork}
+          onArtworkLoad={onArtworkLoad}
+          onArtworkClear={onArtworkClear}
+          resolutionTarget={resolutionTarget}
+        />
+
+        <div className="rounded-xl border border-zinc-200 bg-white p-5 shadow-xs lg:mt-auto dark:border-zinc-800 dark:bg-zinc-900">
           <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-50">
             {targetDpi} DPI Print Package
           </h2>
@@ -788,25 +802,20 @@ export const PrintPackager: React.FC<PrintPackagerProps> = ({
           <div className="mt-5 space-y-2.5">
             <button
               type="button"
-              onClick={() => setIsExportModalOpen(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-orange-500"
-            >
-              <Download className="h-4 w-4" />
-              Export Print Package
-            </button>
-            <p className="text-center text-[11px] text-zinc-500 dark:text-zinc-400">
-              {exportFormat.toUpperCase()}
-              {exportFormat === 'jpeg' && keepUnder20MB ? ' • < 20 MB cap' : ''} • {ratioCount}{' '}
-              {ratioCount === 1 ? 'ratio' : 'ratios'} @ {targetDpi} DPI
-            </p>
-
-            <button
-              type="button"
               onClick={() => setLightboxPresetId(activePreset.id)}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2 text-xs font-semibold text-zinc-800 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
             >
               <Eye className="h-3.5 w-3.5 text-orange-500" />
               Proof View (Inspect Cropped Prints)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsExportModalOpen(true)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-orange-500"
+            >
+              <Download className="h-4 w-4" />
+              Export Print Package
             </button>
           </div>
 
